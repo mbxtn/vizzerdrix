@@ -268,7 +268,10 @@ export class CombatLaneView {
                     bPill.appendChild(bTxt);
 
                     bPill.addEventListener('mouseenter', () => {
-                        this.magnifier.show(bCard, false);
+                        this.magnifier.show(bCard, false, {
+                            anchorEl: bPill,
+                            forceShow: true,
+                        });
                     });
                     bPill.addEventListener('mouseleave', () => {
                         this.magnifier.hide();

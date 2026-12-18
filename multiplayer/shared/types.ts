@@ -123,6 +123,25 @@ export interface TargetArrow {
     createdAt: number;
 }
 
+export interface RevealedHandCard {
+    id: CardId;
+    name: string;
+    displayName: string;
+    scryfallId: string;
+    flipped: boolean;
+}
+
+export interface HandRevealPayload {
+    id: string;
+    timestamp: number;
+    fromPlayerId: PlayerId;
+    fromPlayerName: string;
+    fromPlayerColor: string;
+    to: PlayerId | 'all';
+    toPlayerName?: string;
+    cards: RevealedHandCard[];
+}
+
 export type LogKind = 'system' | 'action' | 'turn' | 'chat';
 
 export type LogMeta =
@@ -139,6 +158,12 @@ export type LogMeta =
     | { type: 'declare_attackers'; defenderName: string; attackerNames: string[] }
     | { type: 'assign_blockers'; attackerName: string; blockerNames: string[] }
     | { type: 'target_arrow'; sourceName: string; targetName: string }
+    | {
+          type: 'hand_reveal';
+          toPlayerName?: string;
+          count: number;
+          publicCardNames?: string[];
+      }
     | { type: 'life'; startLife: number; endLife: number; delta: number }
     | { type: 'reset' }
     | { type: 'turn_order'; playerNames: string[] }

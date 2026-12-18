@@ -484,7 +484,10 @@ export class StackDockView {
         if (hoverCard) {
             const cardToPreview = hoverCard;
             chip.addEventListener('mouseenter', () => {
-                this.magnifier.show(cardToPreview, false);
+                this.magnifier.show(cardToPreview, false, {
+                    anchorEl: chip,
+                    forceShow: true,
+                });
             });
             chip.addEventListener('mouseleave', () => {
                 this.magnifier.hide();

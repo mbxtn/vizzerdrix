@@ -86,6 +86,13 @@ export function describeLogMeta(meta: LogMeta, playerName?: string): string {
             return `${actor} blocked ${meta.attackerName} with ${formatCardList(meta.blockerNames, 3)}`;
         case 'target_arrow':
             return `${actor} targeted ${meta.targetName} with ${meta.sourceName}`;
+        case 'hand_reveal': {
+            if (meta.publicCardNames && meta.publicCardNames.length > 0) {
+                return `${actor} revealed ${formatCardList(meta.publicCardNames, 4)} from hand to everyone`;
+            }
+            const recipient = meta.toPlayerName || 'a player';
+            return `${actor} privately showed ${meta.count === 1 ? 'a card' : `${meta.count} cards`} from hand to ${recipient}`;
+        }
         case 'life': {
             const abs = Math.abs(meta.delta);
             const verb = meta.delta >= 0 ? 'gained' : 'lost';

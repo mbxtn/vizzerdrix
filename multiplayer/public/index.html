@@ -286,6 +286,7 @@
                         <p><span class="font-mono bg-gray-700 px-1 rounded">B</span> - Assign selected creature(s) as blockers</p>
                         <p><span class="font-mono bg-gray-700 px-1 rounded">S</span> - Cast card to Stack / push permanent Trigger</p>
                         <p><span class="font-mono bg-gray-700 px-1 rounded">T</span> - Point Target arrow (or <span class="font-mono bg-gray-700 px-1 rounded">Alt+Drag</span>)</p>
+                        <p><span class="font-mono bg-gray-700 px-1 rounded">R</span> - Privately reveal selected/hovered Hand card(s)</p>
                         <p><span class="font-mono bg-gray-700 px-1 rounded">F</span> - Flip selected cards</p>
                         <p><span class="font-mono bg-gray-700 px-1 rounded">X</span> - Clone own selected cards or copy opponent's</p>
                         <p><span class="text-purple-400">Ghost Mode:</span> Overlay your cards on other players' battlefields</p>
@@ -342,6 +343,9 @@
 
                 <!-- Floating Shared LIFO Stack Dock (top-right, directly below Log & Menu buttons) -->
                 <div id="stack-dock" class="hidden absolute top-12 right-3 z-30 pointer-events-auto"></div>
+
+                <!-- Floating Hand Reveal Card Flash Tray (bottom-left of battlefield stage) -->
+                <div id="hand-reveal-tray" class="hidden absolute bottom-3 left-3 z-30 flex flex-col gap-2 max-w-md pointer-events-auto"></div>
 
                 <div id="play-zones-container" class="flex-grow bg-gray-800 rounded-lg p-3 transition-all duration-300 overflow-auto border border-gray-700 shadow-xl relative"></div>
             </div>

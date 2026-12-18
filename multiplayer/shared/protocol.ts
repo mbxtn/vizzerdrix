@@ -3,6 +3,7 @@ import type {
     CardId,
     DeckCardSpec,
     GameState,
+    HandRevealPayload,
     LobbyOverview,
     PlayerId,
     Point,
@@ -178,9 +179,15 @@ export interface SelectionBroadcast {
     stateVersion: number;
 }
 
+export interface RevealHandCardsRequest {
+    cardIds: CardId[];
+    to: PlayerId | 'all';
+}
+
 export interface ServerToClientEvents {
     stateUpdate: (game: GameState) => void;
     selectionUpdate: (payload: SelectionBroadcast) => void;
+    handCardsRevealed: (payload: HandRevealPayload) => void;
     lobbyChanged: () => void;
 }
 
@@ -204,6 +211,10 @@ export interface ClientToServerEvents {
     dispatchAction: (
         envelope: DispatchActionEnvelope,
         onResult?: (res: StatusOr<DispatchActionAck>) => void
+    ) => void;
+    revealHandCards: (
+        req: RevealHandCardsRequest,
+        onResult: (res: StatusOr<HandRevealPayload>) => void
     ) => void;
     leaveGame: (onResult?: () => void) => void;
 }

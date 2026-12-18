@@ -1,6 +1,7 @@
 import type { ClientStore } from '@client-core/clientStore';
 import type { CardState } from '@shared/types';
 import type { ContextMenuController } from './contextMenu';
+import type { HandRevealToastView } from './handRevealToast';
 import type { InteractionModeController } from './interactionMode';
 import type { TokenSpawner } from './tokenSpawner';
 import type { ZoneBrowserPanel } from './zoneBrowserPanel';
@@ -11,6 +12,7 @@ export class KeyboardShortcuts {
     private readonly contextMenu: ContextMenuController;
     private readonly zoneBrowser: ZoneBrowserPanel;
     private readonly interactionMode: InteractionModeController;
+    private readonly handRevealToast?: HandRevealToastView;
 
     constructor(params: {
         store: ClientStore;
@@ -18,12 +20,14 @@ export class KeyboardShortcuts {
         contextMenu: ContextMenuController;
         zoneBrowser: ZoneBrowserPanel;
         interactionMode: InteractionModeController;
+        handRevealToast?: HandRevealToastView;
     }) {
         this.store = params.store;
         this.tokenSpawner = params.tokenSpawner;
         this.contextMenu = params.contextMenu;
         this.zoneBrowser = params.zoneBrowser;
         this.interactionMode = params.interactionMode;
+        this.handRevealToast = params.handRevealToast;
 
         document.addEventListener('keydown', (e) => this.handleKeyDown(e));
     }
@@ -85,6 +89,10 @@ export class KeyboardShortcuts {
                 this.zoneBrowser.close();
                 return;
             }
+            if (this.handRevealToast?.hasOpenReceivedReveals()) {
+                this.handRevealToast.dismissLatestReceived();
+                return;
+            }
             if ((this.store.getMyPlayer()?.selectedCardIds.length ?? 0) > 0) {
                 this.store.dispatch({ type: 'SET_SELECTION', cardIds: [] });
             }
@@ -92,6 +100,15 @@ export class KeyboardShortcuts {
         }
 
         const targets = this.resolveOwnedTargets();
+
+        if (e.code === 'KeyR' && targets.length > 0) {
+            const handCards = targets.filter((c) => c.zone === 'hand');
+            if (handCards.length > 0) {
+                e.preventDefault();
+                this.contextMenu.openHandRevealPicker(handCards);
+            }
+            return;
+        }
 
         if (e.code === 'KeyA') {
             if (this.interactionMode.getMode().kind === 'attack') {

@@ -8,6 +8,7 @@ import { CardRenderer } from './ui/cardRenderer';
 import { CombatLaneView } from './ui/combatLaneView';
 import { ContextMenuController } from './ui/contextMenu';
 import { GameLogPanel } from './ui/gameLogPanel';
+import { HandRevealToastView } from './ui/handRevealToast';
 import { HandView } from './ui/handView';
 import { InteractionModeController } from './ui/interactionMode';
 import { KeyboardShortcuts } from './ui/keyboardShortcuts';
@@ -360,6 +361,10 @@ function bootstrapVizzerdrix(): void {
 
     const playerTabsBar = new PlayerTabsBar(store, settings, interactionMode);
     const gameLogPanel = new GameLogPanel(store, settings);
+    const handRevealToast = new HandRevealToastView({
+        store,
+        cardRenderer,
+    });
 
     new KeyboardShortcuts({
         store,
@@ -367,6 +372,7 @@ function bootstrapVizzerdrix(): void {
         contextMenu,
         zoneBrowser,
         interactionMode,
+        handRevealToast,
     });
 
     const joinGameUI = new JoinGameUI({

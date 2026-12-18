@@ -459,7 +459,13 @@ export class BattlefieldView {
                     blkPill.textContent = `🛡 ${bCard.displayName || bCard.name}`;
                     blkPill.addEventListener('mouseenter', (e) => {
                         e.stopPropagation();
-                        this.magnifier.show(bCard, false);
+                        this.magnifier.show(bCard, false, {
+                            anchorEl: blkPill,
+                            forceShow: true,
+                        });
+                    });
+                    blkPill.addEventListener('mouseleave', () => {
+                        this.magnifier.hide();
                     });
                     stackWrap.appendChild(blkPill);
                 }
@@ -478,7 +484,13 @@ export class BattlefieldView {
             blkBadge.textContent = `🛡 ${atkCard.displayName || atkCard.name}`;
             blkBadge.addEventListener('mouseenter', (e) => {
                 e.stopPropagation();
-                this.magnifier.show(atkCard, false);
+                this.magnifier.show(atkCard, false, {
+                    anchorEl: blkBadge,
+                    forceShow: true,
+                });
+            });
+            blkBadge.addEventListener('mouseleave', () => {
+                this.magnifier.hide();
             });
 
             if (isOwn) {
@@ -524,7 +536,13 @@ export class BattlefieldView {
                 const cardRef = previewCard;
                 tBadge.addEventListener('mouseenter', (e) => {
                     e.stopPropagation();
-                    this.magnifier.show(cardRef, false);
+                    this.magnifier.show(cardRef, false, {
+                        anchorEl: tBadge,
+                        forceShow: true,
+                    });
+                });
+                tBadge.addEventListener('mouseleave', () => {
+                    this.magnifier.hide();
                 });
             }
 

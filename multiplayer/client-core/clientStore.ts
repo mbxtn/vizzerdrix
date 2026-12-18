@@ -10,6 +10,7 @@ import type {
     CardState,
     DeckCardSpec,
     GameState,
+    HandRevealPayload,
     LobbyOverview,
     PlayerId,
     PlayerState,
@@ -75,6 +76,9 @@ export class ClientStore {
 
     private listeners = new Set<StoreListener>();
     private lobbyListeners = new Set<() => void>();
+    private handRevealListeners = new Set<
+        (payload: HandRevealPayload, isSentByMe: boolean) => void
+    >();
     private loadingIdsInFlight = new Set<string>();
     private loadingNamesInFlight = new Set<string>();
     private backgroundRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -117,6 +121,25 @@ export class ClientStore {
             this.acceptSelectionBroadcast(payload);
         });
 
+        this.socketClient.onHandCardsRevealed((payload: HandRevealPayload) => {
+            const uncachedIds = payload.cards
+                .map((c) => c.scryfallId)
+                .filter(
+                    (id) =>
+                        Boolean(id) &&
+                        !this.scryfall.getById(id) &&
+                        !this.scryfall.isPermanentlyNotFound(id)
+                );
+            if (uncachedIds.length > 0) {
+                void this.scryfall.loadByIds(uncachedIds).then(() => {
+                    this.notify({ reason: 'cards_loaded' });
+                });
+            }
+            for (const fn of this.handRevealListeners) {
+                fn(payload, false);
+            }
+        });
+
         this.socketClient.onLobbyChanged(() => {
             this.notifyLobbyChanged();
         });
@@ -125,6 +148,27 @@ export class ClientStore {
     onLobbyChange(fn: () => void): () => void {
         this.lobbyListeners.add(fn);
         return () => this.lobbyListeners.delete(fn);
+    }
+
+    onHandReveal(
+        fn: (payload: HandRevealPayload, isSentByMe: boolean) => void
+    ): () => void {
+        this.handRevealListeners.add(fn);
+        return () => this.handRevealListeners.delete(fn);
+    }
+
+    async revealHandCards(
+        cardIds: CardId[],
+        to: PlayerId | 'all'
+    ): Promise<HandRevealPayload> {
+        const payload = await this.socketClient.revealHandCards({
+            cardIds,
+            to,
+        });
+        for (const fn of this.handRevealListeners) {
+            fn(payload, true);
+        }
+        return payload;
     }
 
     private notifyLobbyChanged(): void {

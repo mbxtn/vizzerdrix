@@ -43,7 +43,7 @@ export class SettingsManager {
 
     private getDefaults(): GameSettings {
         return {
-            isMagnifyEnabled: false,
+            isMagnifyEnabled: true,
             isAutoFitEnabled: false,
             isAutoFocusEnabled: true,
             isGhostModeEnabled: false,

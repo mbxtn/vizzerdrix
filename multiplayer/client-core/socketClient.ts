@@ -7,12 +7,14 @@ import type {
     JoinGameResponse,
     RejoinGameRequest,
     RejoinGameResponse,
+    RevealHandCardsRequest,
     SelectionBroadcast,
     ServerToClientEvents,
     StatusOr,
 } from '@shared/protocol';
 import type {
     GameState,
+    HandRevealPayload,
     LobbyOverview,
     RejoinCandidateCheck,
 } from '@shared/types';
@@ -99,6 +101,18 @@ export class SocketClient {
         });
     }
 
+    revealHandCards(req: RevealHandCardsRequest): Promise<HandRevealPayload> {
+        return new Promise((resolve, reject) => {
+            this.socket.emit('revealHandCards', req, (res) => {
+                if (res.status === 'success') {
+                    resolve(res.value);
+                } else {
+                    reject(new Error(res.message));
+                }
+            });
+        });
+    }
+
     leaveGame(): Promise<void> {
         return new Promise((resolve) => {
             this.socket.emit('leaveGame', () => resolve());
@@ -113,6 +127,11 @@ export class SocketClient {
     onSelectionUpdate(fn: (payload: SelectionBroadcast) => void): () => void {
         this.socket.on('selectionUpdate', fn);
         return () => this.socket.off('selectionUpdate', fn);
+    }
+
+    onHandCardsRevealed(fn: (payload: HandRevealPayload) => void): () => void {
+        this.socket.on('handCardsRevealed', fn);
+        return () => this.socket.off('handCardsRevealed', fn);
     }
 
     onLobbyChanged(fn: () => void): () => void {

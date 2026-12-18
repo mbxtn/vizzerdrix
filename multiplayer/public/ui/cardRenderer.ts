@@ -81,7 +81,11 @@ export class CardRenderer {
 
         // If this card is currently magnified on hover and just flipped, refresh preview face immediately
         if (this.magnifier.isShowingCard(card.id)) {
-            this.magnifier.show(card, showBack);
+            this.magnifier.show(
+                card,
+                showBack,
+                this.magnifier.getActiveOptions()
+            );
         }
 
         if (options.isSelected) {
@@ -191,11 +195,16 @@ export class CardRenderer {
         this.appendOpponentSelectionBadges(cardEl, card.id);
 
         // Hover magnification + hovered card shortcut tracking
+        const isMiniatureCard =
+            options.location === 'stack' || options.location === 'panel';
         cardEl.addEventListener('mouseenter', () => {
             if (this.store.getMyPlayer()?.cards[card.id]) {
                 this.store.setHoveredCardId(card.id);
             }
-            this.magnifier.show(card, showBack);
+            this.magnifier.show(card, showBack, {
+                anchorEl: cardEl,
+                forceShow: isMiniatureCard,
+            });
         });
         cardEl.addEventListener('mouseleave', () => {
             if (this.store.getHoveredCardId() === card.id) {

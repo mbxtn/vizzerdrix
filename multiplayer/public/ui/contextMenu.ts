@@ -182,7 +182,7 @@ export class ContextMenuController {
         } selected`;
         menu.appendChild(header);
 
-        // Combat, Targeting & Stack Quick Actions
+        // Combat, Targeting, Hand Reveal & Stack Quick Actions
         if (handCards.length > 0) {
             this.appendMenuItem(menu, '⚡ Cast / Put on Stack (S)', () => {
                 this.store.dispatch({
@@ -191,6 +191,8 @@ export class ContextMenuController {
                     toZone: 'stack',
                 });
             });
+
+            this.appendHandRevealItems(menu, handCards);
             this.appendSeparator(menu);
         }
 
@@ -390,6 +392,138 @@ export class ContextMenuController {
         document.body.appendChild(menu);
         this.activePopupEl = menu;
         this.clampToViewport(menu, clientX, clientY);
+    }
+
+    openHandRevealPicker(handCards: CardState[]): void {
+        const realHandCards = handCards.filter(
+            (c) => c.zone === 'hand' && !c.isToken
+        );
+        if (realHandCards.length === 0) return;
+
+        const game = this.store.getGame();
+        const myId = this.store.getMyPlayerId();
+        if (!game || !myId) return;
+
+        const connectedOpponents = Object.values(game.players)
+            .filter((p) => p.id !== myId && p.isConnected)
+            .sort((a, b) => a.seatIndex - b.seatIndex);
+
+        if (connectedOpponents.length === 0) {
+            this.showMessage(
+                'No connected opponents are currently in the room to reveal cards to.'
+            );
+            return;
+        }
+
+        // Anchor popup right above the first selected/hovered hand card in `#hand-zone`
+        const firstEl = document.querySelector(
+            `#hand-zone .card[data-id="${CSS.escape(realHandCards[0].id)}"]`
+        );
+        const rect = firstEl?.getBoundingClientRect();
+        const cx = rect
+            ? Math.round(rect.left + rect.width / 2)
+            : Math.round(window.innerWidth / 2);
+        const cy = rect
+            ? Math.max(40, Math.round(rect.top - 12))
+            : Math.round(window.innerHeight - 180);
+
+        this.hideAll();
+        this.justOpenedAt = Date.now();
+
+        const menu = document.createElement('div');
+        menu.className =
+            'card-context-menu fixed z-50 bg-gray-800 border border-gray-600 rounded-md shadow-xl py-1 text-sm';
+
+        const header = document.createElement('div');
+        header.className =
+            'px-4 py-2 border-b border-gray-600 text-gray-300 text-xs font-semibold';
+        header.textContent =
+            realHandCards.length === 1
+                ? `Reveal "${realHandCards[0].displayName || realHandCards[0].name}"`
+                : `Reveal ${realHandCards.length} hand cards`;
+        menu.appendChild(header);
+
+        this.appendHandRevealItems(menu, realHandCards);
+
+        document.body.appendChild(menu);
+        this.activePopupEl = menu;
+        const menuRect = menu.getBoundingClientRect();
+        this.clampToViewport(
+            menu,
+            Math.max(8, Math.round(cx - menuRect.width / 2)),
+            Math.max(8, Math.round(cy - menuRect.height))
+        );
+    }
+
+    private appendHandRevealItems(
+        parent: HTMLElement,
+        handCards: CardState[]
+    ): void {
+        const game = this.store.getGame();
+        const myId = this.store.getMyPlayerId();
+        if (!game || !myId) return;
+
+        const realIds = handCards
+            .filter((c) => c.zone === 'hand' && !c.isToken)
+            .map((c) => c.id);
+        if (realIds.length === 0) return;
+
+        const connectedOpponents = Object.values(game.players)
+            .filter((p) => p.id !== myId && p.isConnected)
+            .sort((a, b) => a.seatIndex - b.seatIndex);
+
+        if (connectedOpponents.length === 0) return;
+
+        const subHeader = document.createElement('div');
+        subHeader.className =
+            'px-4 pt-1.5 pb-0.5 text-gray-400 text-[11px] font-semibold uppercase tracking-wide';
+        subHeader.textContent = 'Show from Hand (R)';
+        parent.appendChild(subHeader);
+
+        for (const opp of connectedOpponents) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className =
+                'w-full px-4 py-1.5 text-left text-white hover:bg-gray-700 transition-colors text-sm flex items-center gap-2';
+
+            const dot = document.createElement('span');
+            dot.className = 'w-2 h-2 rounded-full flex-shrink-0';
+            dot.style.backgroundColor = opp.color;
+            btn.appendChild(dot);
+
+            const txt = document.createElement('span');
+            txt.className = 'truncate';
+            txt.textContent = `Privately show ${opp.name}`;
+            btn.appendChild(txt);
+
+            btn.addEventListener('click', () => {
+                this.hideAll();
+                void this.store
+                    .revealHandCards(realIds, opp.id)
+                    .catch((err) => {
+                        this.showMessage(
+                            err instanceof Error
+                                ? err.message
+                                : 'Could not reveal card(s)'
+                        );
+                    });
+            });
+            parent.appendChild(btn);
+        }
+
+        if (connectedOpponents.length > 0) {
+            this.appendMenuItem(parent, '👁 Reveal to Everyone', () => {
+                void this.store
+                    .revealHandCards(realIds, 'all')
+                    .catch((err) => {
+                        this.showMessage(
+                            err instanceof Error
+                                ? err.message
+                                : 'Could not reveal card(s)'
+                        );
+                    });
+            });
+        }
     }
 
     private promptSetCounters(cards: CardState[]): void {

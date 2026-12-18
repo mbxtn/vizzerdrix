@@ -13,6 +13,7 @@ import type {
     JoinGameResponse,
     RejoinGameRequest,
     RejoinGameResponse,
+    RevealHandCardsRequest,
     ServerToClientEvents,
     SocketData,
     StatusOr,
@@ -26,11 +27,13 @@ import {
 } from '@shared/reducer';
 import type {
     GameState,
+    HandRevealPayload,
     LobbyOverview,
     LobbyRoomSummary,
     PlayerId,
     RejoinableSessionSummary,
     RejoinCandidateCheck,
+    RevealedHandCard,
 } from '@shared/types';
 
 export const DISCONNECT_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
@@ -93,6 +96,11 @@ export class RoomManager {
         socket.on('dispatchAction', (envelope, onResult) => {
             const res = this.handleDispatchAction(socket, envelope);
             onResult?.(res);
+        });
+
+        socket.on('revealHandCards', (req, onResult) => {
+            const res = this.handleRevealHandCards(socket, req);
+            onResult(res);
         });
 
         socket.on('leaveGame', (onResult) => {
@@ -343,6 +351,128 @@ export class RoomManager {
                 stateVersion: room.game.stateVersion,
                 ackSeq,
             },
+        };
+    }
+
+    handleRevealHandCards(
+        socket: TypedSocket,
+        req: RevealHandCardsRequest,
+        now = Date.now()
+    ): StatusOr<HandRevealPayload> {
+        const { roomName, playerId } = socket.data;
+        if (!roomName || !playerId) {
+            return { status: 'error', message: 'Not joined to a room.' };
+        }
+
+        const room = this.rooms.get(roomName);
+        const actor = room?.game.players[playerId];
+        if (!room || !actor) {
+            return {
+                status: 'error',
+                message: 'Room or player no longer exists.',
+            };
+        }
+
+        const handIdSet = new Set(actor.zones.hand);
+        const requestedIds = Array.isArray(req.cardIds)
+            ? Array.from(new Set(req.cardIds))
+            : [];
+
+        const revealedCards: RevealedHandCard[] = [];
+        for (const cid of requestedIds) {
+            if (!handIdSet.has(cid)) continue;
+            const card = actor.cards[cid];
+            // Only real deck cards currently in hand can be flashed (never custom-text placeholders)
+            if (!card || card.zone !== 'hand' || card.isToken) continue;
+            revealedCards.push({
+                id: card.id,
+                name: card.name,
+                displayName: card.displayName || card.name,
+                scryfallId: card.scryfallId,
+                flipped: card.flipped,
+            });
+        }
+
+        if (revealedCards.length === 0) {
+            return {
+                status: 'error',
+                message:
+                    'Select at least one real card currently in your hand to reveal.',
+            };
+        }
+
+        let targetSocketId: string | null = null;
+        let toPlayerName: string | undefined;
+
+        if (req.to !== 'all') {
+            if (!req.to || req.to === playerId) {
+                return {
+                    status: 'error',
+                    message: 'Choose another player to show your card(s) to.',
+                };
+            }
+            const targetPlayer = room.game.players[req.to];
+            if (!targetPlayer) {
+                return {
+                    status: 'error',
+                    message: 'Target player is no longer in the game.',
+                };
+            }
+            const targetSession = room.sessions.get(req.to);
+            if (!targetPlayer.isConnected || !targetSession?.socketId) {
+                return {
+                    status: 'error',
+                    message: `${targetPlayer.name} is currently disconnected.`,
+                };
+            }
+            targetSocketId = targetSession.socketId;
+            toPlayerName = targetPlayer.name;
+        }
+
+        const payload: HandRevealPayload = {
+            id: `rev-${now}-${randomUUID().slice(0, 6)}`,
+            timestamp: now,
+            fromPlayerId: actor.id,
+            fromPlayerName: actor.name,
+            fromPlayerColor: actor.color,
+            to: req.to,
+            toPlayerName,
+            cards: revealedCards,
+        };
+
+        // Record a public audit entry in the game log (redacting card names on private reveals!)
+        const nextGame = structuredClone(room.game);
+        nextGame.stateVersion++;
+        nextGame.log = appendAndCoalesceLog(
+            nextGame.log,
+            createLogEntry({
+                now,
+                kind: 'action',
+                meta: {
+                    type: 'hand_reveal',
+                    toPlayerName,
+                    count: revealedCards.length,
+                    publicCardNames:
+                        req.to === 'all'
+                            ? revealedCards.map((c) => c.displayName)
+                            : undefined,
+                },
+                player: actor,
+            })
+        );
+        room.game = nextGame;
+        this.emitState(roomName);
+
+        // Deliver the actual card identities ONLY to the chosen recipient (or room when 'all')
+        if (req.to === 'all') {
+            socket.to(roomName).emit('handCardsRevealed', payload);
+        } else if (targetSocketId) {
+            this.io.to(targetSocketId).emit('handCardsRevealed', payload);
+        }
+
+        return {
+            status: 'success',
+            value: payload,
         };
     }
 

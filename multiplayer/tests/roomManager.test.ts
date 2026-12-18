@@ -13,7 +13,7 @@ import type {
     SocketData,
     StatusOr,
 } from '@shared/protocol';
-import type { GameState } from '@shared/types';
+import type { GameState, HandRevealPayload } from '@shared/types';
 import {
     DISCONNECT_EXPIRY_MS,
     EMPTY_ROOM_EXPIRY_MS,
@@ -266,5 +266,98 @@ describe('RoomManager Socket.IO integration', () => {
         const allGoneAt = room.allDisconnectedSince!;
         roomManager.runPeriodicSweep(allGoneAt + EMPTY_ROOM_EXPIRY_MS + 10);
         expect(roomManager.rooms.has('sweep-pod')).toBe(false);
+    });
+
+    it('privately reveals hand cards only to the chosen player socket while recording a redacted public log entry', async () => {
+        const cAlice = await connectClient();
+        const cBob = await connectClient();
+        const cCharlie = await connectClient();
+
+        const rAlice = await emitJoin(cAlice, 'reveal-pod', 'Alice');
+        const rBob = await emitJoin(cBob, 'reveal-pod', 'Bob');
+        const rCharlie = await emitJoin(cCharlie, 'reveal-pod', 'Charlie');
+        if (
+            rAlice.status !== 'success' ||
+            rBob.status !== 'success' ||
+            rCharlie.status !== 'success'
+        ) {
+            throw new Error('join failed');
+        }
+
+        const aliceId = rAlice.value.playerId;
+        const bobId = rBob.value.playerId;
+        const libIds = rAlice.value.game.players[aliceId].zones.library;
+        const drawnCardId = libIds[1];
+        const stillInLibraryId = libIds[0];
+
+        // Rejects attempts to reveal a card not currently in hand
+        const invalidRes = await new Promise<StatusOr<HandRevealPayload>>(
+            (resolve) => {
+                cAlice.emit(
+                    'revealHandCards',
+                    { cardIds: [stillInLibraryId], to: bobId },
+                    resolve
+                );
+            }
+        );
+        expect(invalidRes.status).toBe('error');
+
+        // Alice draws 1 card to hand
+        await new Promise<void>((resolve) => {
+            cAlice.emit(
+                'dispatchAction',
+                {
+                    seq: 1,
+                    action: {
+                        type: 'MOVE_CARDS',
+                        cardIds: [drawnCardId],
+                        toZone: 'hand',
+                    },
+                },
+                () => resolve()
+            );
+        });
+
+        const bobReveals: HandRevealPayload[] = [];
+        const charlieReveals: HandRevealPayload[] = [];
+        cBob.on('handCardsRevealed', (p) => bobReveals.push(p));
+        cCharlie.on('handCardsRevealed', (p) => charlieReveals.push(p));
+
+        const charlieStatePromise = new Promise<GameState>((resolve) => {
+            const onState = (s: GameState) => {
+                if (s.log.some((e) => e.meta.type === 'hand_reveal')) {
+                    cCharlie.off('stateUpdate', onState);
+                    resolve(s);
+                }
+            };
+            cCharlie.on('stateUpdate', onState);
+        });
+
+        // Alice privately flashes her drawn hand card to Bob
+        const privRes = await new Promise<StatusOr<HandRevealPayload>>(
+            (resolve) => {
+                cAlice.emit(
+                    'revealHandCards',
+                    { cardIds: [drawnCardId], to: bobId },
+                    resolve
+                );
+            }
+        );
+        expect(privRes.status).toBe('success');
+
+        const charlieState = await charlieStatePromise;
+        await new Promise((r) => setTimeout(r, 30));
+
+        // Bob received the exact card details; Charlie received zero reveal payloads!
+        expect(bobReveals).toHaveLength(1);
+        expect(bobReveals[0].cards[0].name).toBe('Island');
+        expect(charlieReveals).toHaveLength(0);
+
+        // Charlie still sees the transparent, card-name-redacted public audit log
+        const latestLog = charlieState.log[charlieState.log.length - 1];
+        expect(latestLog.text).toBe(
+            'Alice privately showed a card from hand to Bob'
+        );
+        expect(latestLog.text).not.toContain('Island');
     });
 });
