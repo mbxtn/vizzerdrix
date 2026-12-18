@@ -156,6 +156,7 @@ export class DeckArtPreloader {
             const visibleIds = [
                 ...player.zones.command,
                 ...player.zones.battlefield,
+                ...player.zones.stack,
                 ...(isMe ? player.zones.hand : []),
             ];
             const topGrave =

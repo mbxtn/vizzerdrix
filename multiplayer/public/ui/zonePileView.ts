@@ -10,6 +10,7 @@ import {
     DRAG_MIME,
     type DragPayload,
 } from './cardRenderer';
+import type { InteractionModeController } from './interactionMode';
 import type { SettingsManager } from './modals/settingsManager';
 import type { ZoneBrowserPanel } from './zoneBrowserPanel';
 
@@ -26,6 +27,7 @@ export class ZonePileView {
     private readonly store: ClientStore;
     private readonly cardRenderer: CardRenderer;
     private readonly browserPanel: ZoneBrowserPanel;
+    private readonly interactionMode?: InteractionModeController;
     private readonly settings: SettingsManager;
     private readonly showMessage: (msg: string) => void;
     private readonly onDropCardAtScreenPoint: (
@@ -54,6 +56,7 @@ export class ZonePileView {
         store: ClientStore;
         cardRenderer: CardRenderer;
         browserPanel: ZoneBrowserPanel;
+        interactionMode?: InteractionModeController;
         settings: SettingsManager;
         showMessage: (msg: string) => void;
         onDropCardAtScreenPoint: (
@@ -72,6 +75,7 @@ export class ZonePileView {
         this.store = params.store;
         this.cardRenderer = params.cardRenderer;
         this.browserPanel = params.browserPanel;
+        this.interactionMode = params.interactionMode;
         this.settings = params.settings;
         this.showMessage = params.showMessage;
         this.onDropCardAtScreenPoint = params.onDropCardAtScreenPoint;
@@ -187,6 +191,16 @@ export class ZonePileView {
                 isInteractable: isOwn,
                 showBack,
                 onClick: () => {
+                    if (
+                        this.config.zone !== 'library' &&
+                        this.interactionMode?.getMode().kind === 'target'
+                    ) {
+                        this.interactionMode.completeTargetOnCard(
+                            topCard.id,
+                            viewedId
+                        );
+                        return;
+                    }
                     if (isOwn && !this.isPeeking) {
                         this.drawTopCardToHand();
                     }

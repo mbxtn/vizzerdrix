@@ -1,4 +1,5 @@
 import type {
+    ArrowTarget,
     CardId,
     DeckCardSpec,
     GameState,
@@ -65,6 +66,48 @@ export type GameAction =
     | {
           type: 'SPAWN_CARDS';
           specs: SpawnCardSpec[];
+      }
+    | {
+          type: 'PUSH_ABILITY_TO_STACK';
+          sourceCardId: CardId;
+          abilityCardId?: CardId;
+          label?: string;
+      }
+    | {
+          type: 'DECLARE_ATTACKERS';
+          attackerCardIds: CardId[];
+          defenderPlayerId: PlayerId;
+          defenderCardId?: CardId;
+          tapAttackers?: boolean;
+      }
+    | {
+          type: 'REMOVE_ATTACKERS';
+          attackerCardIds: CardId[];
+      }
+    | {
+          type: 'ASSIGN_BLOCKERS';
+          blockerCardIds: CardId[];
+          attackerCardId: CardId;
+          additive?: boolean;
+      }
+    | {
+          type: 'REMOVE_BLOCKERS';
+          blockerCardIds: CardId[];
+          attackerCardId?: CardId;
+      }
+    | {
+          type: 'CLEAR_COMBAT';
+      }
+    | {
+          type: 'ADD_TARGET_ARROW';
+          arrowId?: string;
+          fromCardId: CardId;
+          to: ArrowTarget;
+      }
+    | {
+          type: 'CLEAR_TARGET_ARROWS';
+          fromCardIds?: CardId[];
+          arrowId?: string;
       }
     | {
           type: 'ADJUST_LIFE';

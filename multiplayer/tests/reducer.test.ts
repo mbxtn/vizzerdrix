@@ -250,4 +250,140 @@ describe('shared reducer', () => {
         expect(game.players.p1.cards[cmdId].flipped).toBe(false);
         expect(game.players.p1.cards['tok-copy'].flipped).toBe(false);
     });
+
+    it('manages LIFO shared stack, trigger abilities, target arrows, and automatic pruning on resolution', () => {
+        let game = setupTwoPlayerGame();
+        const aliceCmd = game.players.p1.zones.command[0];
+        const bobCard = game.players.p2.zones.library[0];
+
+        // Move Bob's card to hand, then Alice casts Atraxa to Stack
+        game = applyGameAction(game, 'p2', {
+            type: 'MOVE_CARDS',
+            cardIds: [bobCard],
+            toZone: 'hand',
+        });
+        game = applyGameAction(game, 'p1', {
+            type: 'MOVE_CARDS',
+            cardIds: [aliceCmd],
+            toZone: 'stack',
+        });
+
+        // Bob responds on the stack and targets Alice's spell on the stack
+        game = applyGameAction(game, 'p2', {
+            type: 'MOVE_CARDS',
+            cardIds: [bobCard],
+            toZone: 'stack',
+        });
+        game = applyGameAction(game, 'p2', {
+            type: 'ADD_TARGET_ARROW',
+            arrowId: 'arr-1',
+            fromCardId: bobCard,
+            to: { kind: 'card', cardId: aliceCmd, ownerId: 'p1' },
+        });
+
+        // Alice puts an ability trigger on top of the stack
+        game = applyGameAction(game, 'p1', {
+            type: 'PUSH_ABILITY_TO_STACK',
+            sourceCardId: aliceCmd,
+            abilityCardId: 'trig-1',
+            label: 'Ward',
+        });
+
+        expect(game.stack).toEqual([
+            { cardId: aliceCmd, ownerId: 'p1' },
+            { cardId: bobCard, ownerId: 'p2' },
+            { cardId: 'trig-1', ownerId: 'p1' },
+        ]);
+        expect(game.players.p1.cards['trig-1'].displayName).toBe(
+            'Atraxa (Ward)'
+        );
+        expect(game.arrows).toHaveLength(1);
+
+        // Resolve trigger -> temporary trigger token is deleted and popped from stack
+        game = applyGameAction(game, 'p1', {
+            type: 'MOVE_CARDS',
+            cardIds: ['trig-1'],
+            toZone: 'graveyard',
+        });
+        expect(game.players.p1.cards['trig-1']).toBeUndefined();
+        expect(game.stack).toHaveLength(2);
+
+        // Resolve Bob's stack card to graveyard -> automatically prunes Bob's target arrow
+        game = applyGameAction(game, 'p2', {
+            type: 'MOVE_CARDS',
+            cardIds: [bobCard],
+            toZone: 'graveyard',
+        });
+        expect(game.stack).toEqual([{ cardId: aliceCmd, ownerId: 'p1' }]);
+        expect(game.arrows).toHaveLength(0);
+    });
+
+    it('tracks attackers, single/multi blockers, zone-exit pruning, and END_TURN combat cleanup', () => {
+        let game = setupTwoPlayerGame();
+        const a1 = game.players.p1.zones.command[0];
+        const a2 = game.players.p1.zones.library[0];
+        const b1 = game.players.p2.zones.command[0];
+        const b2 = game.players.p2.zones.library[0];
+
+        // Put creatures onto both battlefields and set turn order
+        game = applyGameAction(game, 'p1', {
+            type: 'MOVE_CARDS',
+            cardIds: [a1, a2],
+            toZone: 'battlefield',
+        });
+        game = applyGameAction(game, 'p2', {
+            type: 'MOVE_CARDS',
+            cardIds: [b1, b2],
+            toZone: 'battlefield',
+        });
+        game = applyGameAction(
+            game,
+            'p1',
+            { type: 'PICK_TURN_ORDER' },
+            { rng: () => 0.99 }
+        );
+
+        // Alice declares a1 and a2 attacking Bob (auto-tapping both)
+        game = applyGameAction(game, 'p1', {
+            type: 'DECLARE_ATTACKERS',
+            attackerCardIds: [a1, a2],
+            defenderPlayerId: 'p2',
+            tapAttackers: true,
+        });
+        expect(game.players.p1.cards[a1].tapped).toBe(true);
+        expect(game.players.p1.cards[a2].tapped).toBe(true);
+        expect(Object.keys(game.combat)).toEqual([a1, a2]);
+
+        // Bob double-blocks a1 with b1 and b2
+        game = applyGameAction(game, 'p2', {
+            type: 'ASSIGN_BLOCKERS',
+            blockerCardIds: [b1, b2],
+            attackerCardId: a1,
+        });
+        expect(game.combat[a1].blockerRefs.map((b) => b.cardId)).toEqual([
+            b1,
+            b2,
+        ]);
+
+        // Bob moves b2 to block a2 instead (default non-additive moves b2 off a1)
+        game = applyGameAction(game, 'p2', {
+            type: 'ASSIGN_BLOCKERS',
+            blockerCardIds: [b2],
+            attackerCardId: a2,
+        });
+        expect(game.combat[a1].blockerRefs.map((b) => b.cardId)).toEqual([b1]);
+        expect(game.combat[a2].blockerRefs.map((b) => b.cardId)).toEqual([b2]);
+
+        // b1 dies (moves to graveyard) -> automatically pruned from a1's blockers
+        game = applyGameAction(game, 'p2', {
+            type: 'MOVE_CARDS',
+            cardIds: [b1],
+            toZone: 'graveyard',
+        });
+        expect(game.combat[a1].blockerRefs).toEqual([]);
+
+        // Alice ends turn -> combat and target arrows auto-clear
+        game = applyGameAction(game, 'p1', { type: 'END_TURN' });
+        expect(game.combat).toEqual({});
+    });
 });

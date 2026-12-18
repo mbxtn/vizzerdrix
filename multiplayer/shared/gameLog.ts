@@ -73,8 +73,19 @@ export function describeLogMeta(meta: LogMeta, playerName?: string): string {
             if (meta.tokenKind === 'related') {
                 return `${actor} created ${meta.count === 1 ? `${meta.cardName} token` : `${meta.count}x ${meta.cardName} tokens`}`;
             }
+            if (meta.tokenKind === 'trigger') {
+                return `${actor} put ${meta.cardName} ability on the stack`;
+            }
             return `${actor} created placeholder "${meta.cardName}"${meta.count > 1 ? ` (x${meta.count})` : ''}`;
         }
+        case 'stack_ability':
+            return `${actor} put ${meta.sourceName}${meta.label ? ` (${meta.label})` : ''} trigger on the stack`;
+        case 'declare_attackers':
+            return `${actor} attacked ${meta.defenderName} with ${formatCardList(meta.attackerNames, 3)}`;
+        case 'assign_blockers':
+            return `${actor} blocked ${meta.attackerName} with ${formatCardList(meta.blockerNames, 3)}`;
+        case 'target_arrow':
+            return `${actor} targeted ${meta.targetName} with ${meta.sourceName}`;
         case 'life': {
             const abs = Math.abs(meta.delta);
             const verb = meta.delta >= 0 ? 'gained' : 'lost';

@@ -22,6 +22,7 @@ import {
     advanceTurnSkippingDisconnected,
     applyGameAction,
     createEmptyGame,
+    pruneDanglingRelations,
 } from '@shared/reducer';
 import type {
     GameState,
@@ -265,6 +266,7 @@ export class RoomManager {
         state.players[targetPlayerId].isConnected = true;
         state.players[targetPlayerId].disconnectedAt = null;
         state.stateVersion++;
+        pruneDanglingRelations(state);
         state.log = appendAndCoalesceLog(
             state.log,
             createLogEntry({
@@ -382,6 +384,7 @@ export class RoomManager {
         state.players[playerId].disconnectedAt = now;
         state.players[playerId].selectedCardIds = [];
         state.stateVersion++;
+        pruneDanglingRelations(state);
         state.log = appendAndCoalesceLog(
             state.log,
             createLogEntry({
@@ -535,6 +538,7 @@ export class RoomManager {
         }
 
         state.stateVersion++;
+        pruneDanglingRelations(state);
         state.log = appendAndCoalesceLog(
             state.log,
             createLogEntry({

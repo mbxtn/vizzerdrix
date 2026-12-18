@@ -8,15 +8,20 @@ export class GameLogPanel {
 
     private readonly toggleWrapperEl: HTMLElement | null;
     private readonly toggleBtn: HTMLElement | null;
-    private readonly unreadBadgeEl: HTMLElement | null;
+    private readonly actionsBadgeEl: HTMLElement | null;
+    private readonly actionsCountEl: HTMLElement | null;
+    private readonly chatBadgeEl: HTMLElement | null;
+    private readonly chatCountEl: HTMLElement | null;
     private readonly panelEl: HTMLElement | null;
     private readonly closeBtn: HTMLElement | null;
     private readonly entriesEl: HTMLElement | null;
     private readonly chatFormEl: HTMLFormElement | null;
     private readonly chatInputEl: HTMLInputElement | null;
 
+    private lastRoomName: string | null = null;
     private lastSeenEntryId: string | null = null;
     private lastRenderedHash = '';
+    private wasOpen = false;
 
     constructor(store: ClientStore, settings: SettingsManager) {
         this.store = store;
@@ -26,7 +31,10 @@ export class GameLogPanel {
             'game-log-toggle-wrapper'
         );
         this.toggleBtn = document.getElementById('game-log-toggle-btn');
-        this.unreadBadgeEl = document.getElementById('game-log-unread-badge');
+        this.actionsBadgeEl = document.getElementById('game-log-actions-badge');
+        this.actionsCountEl = document.getElementById('game-log-actions-count');
+        this.chatBadgeEl = document.getElementById('game-log-chat-badge');
+        this.chatCountEl = document.getElementById('game-log-chat-count');
         this.panelEl = document.getElementById('game-log-panel');
         this.closeBtn = document.getElementById('close-game-log-btn');
         this.entriesEl = document.getElementById('game-log-entries');
@@ -59,11 +67,31 @@ export class GameLogPanel {
             if (!text) return;
             this.store.dispatch({ type: 'SEND_CHAT', message: text });
             if (this.chatInputEl) this.chatInputEl.value = '';
+            this.scrollToBottom();
+        });
+
+        this.panelEl?.addEventListener('transitionend', () => {
+            if (this.settings.get('isGameLogOpen')) {
+                this.scrollToBottom();
+            }
+        });
+    }
+
+    private scrollToBottom(): void {
+        if (!this.entriesEl) return;
+        this.entriesEl.scrollTop = this.entriesEl.scrollHeight;
+        requestAnimationFrame(() => {
+            if (this.entriesEl) {
+                this.entriesEl.scrollTop = this.entriesEl.scrollHeight;
+            }
         });
     }
 
     syncOpenState(): void {
         const isOpen = this.settings.get('isGameLogOpen');
+        const justOpened = isOpen && !this.wasOpen;
+        this.wasOpen = isOpen;
+
         if (this.panelEl) {
             this.panelEl.style.width = isOpen ? '20rem' : '0px';
             this.panelEl.style.maxWidth = isOpen ? '42vw' : '0px';
@@ -76,11 +104,15 @@ export class GameLogPanel {
             this.toggleWrapperEl.style.display = isOpen ? 'none' : '';
             this.toggleWrapperEl.classList.toggle('hidden', isOpen);
         }
-        if (isOpen && this.unreadBadgeEl) {
-            this.unreadBadgeEl.classList.add('hidden');
+        if (isOpen) {
+            this.actionsBadgeEl?.classList.add('hidden');
+            this.chatBadgeEl?.classList.add('hidden');
             const log = this.store.getGame()?.log ?? [];
             if (log.length > 0) {
                 this.lastSeenEntryId = log[log.length - 1].id;
+            }
+            if (justOpened) {
+                this.scrollToBottom();
             }
         }
     }
@@ -90,36 +122,40 @@ export class GameLogPanel {
         const entriesContainer = this.entriesEl;
         if (!game || !entriesContainer) return;
 
+        if (this.lastRoomName !== game.roomName) {
+            this.lastRoomName = game.roomName;
+            this.lastSeenEntryId = null;
+            this.lastRenderedHash = '';
+        }
+
         const log = game.log;
         const isOpen = this.settings.get('isGameLogOpen');
 
-        // Update unread badge when closed
+        // Update separate unread badges (game actions vs player chats) when closed
         if (!isOpen) {
-            const unseenCount = this.countUnseenEntries(log);
-            if (this.unreadBadgeEl) {
-                if (unseenCount > 0) {
-                    this.unreadBadgeEl.textContent =
-                        unseenCount > 99 ? '99+' : String(unseenCount);
-                    this.unreadBadgeEl.classList.remove('hidden');
-                } else {
-                    this.unreadBadgeEl.classList.add('hidden');
-                }
+            const unseen = this.countUnseenByCategory(log);
+            this.syncSingleBadge(
+                this.actionsBadgeEl,
+                this.actionsCountEl,
+                unseen.actions
+            );
+            this.syncSingleBadge(
+                this.chatBadgeEl,
+                this.chatCountEl,
+                unseen.chats
+            );
+        } else {
+            if (log.length > 0) {
+                this.lastSeenEntryId = log[log.length - 1].id;
             }
-        } else if (log.length > 0) {
-            this.lastSeenEntryId = log[log.length - 1].id;
-            this.unreadBadgeEl?.classList.add('hidden');
+            this.actionsBadgeEl?.classList.add('hidden');
+            this.chatBadgeEl?.classList.add('hidden');
         }
 
         const lastEntry = log[log.length - 1];
         const hash = `${log.length}:${lastEntry?.id ?? ''}:${lastEntry?.text ?? ''}`;
         if (hash === this.lastRenderedHash) return;
         this.lastRenderedHash = hash;
-
-        const wasNearBottom =
-            entriesContainer.scrollHeight -
-                entriesContainer.scrollTop -
-                entriesContainer.clientHeight <
-            60;
 
         entriesContainer.innerHTML = '';
 
@@ -135,17 +171,53 @@ export class GameLogPanel {
             entriesContainer.appendChild(this.renderEntry(entry));
         }
 
-        if (wasNearBottom || log.length <= 5) {
-            entriesContainer.scrollTop = entriesContainer.scrollHeight;
+        this.scrollToBottom();
+    }
+
+    private syncSingleBadge(
+        badgeEl: HTMLElement | null,
+        countEl: HTMLElement | null,
+        count: number
+    ): void {
+        if (!badgeEl) return;
+        if (count > 0) {
+            const formatted = count > 99 ? '99+' : String(count);
+            if (countEl) {
+                countEl.textContent = formatted;
+            } else {
+                badgeEl.textContent = formatted;
+            }
+            badgeEl.classList.remove('hidden');
+        } else {
+            badgeEl.classList.add('hidden');
         }
     }
 
-    private countUnseenEntries(log: LogEntry[]): number {
-        if (log.length === 0) return 0;
-        if (!this.lastSeenEntryId) return log.length;
-        const idx = log.findIndex((e) => e.id === this.lastSeenEntryId);
-        if (idx === -1) return log.length;
-        return Math.max(0, log.length - 1 - idx);
+    private countUnseenByCategory(log: LogEntry[]): {
+        actions: number;
+        chats: number;
+    } {
+        if (log.length === 0) return { actions: 0, chats: 0 };
+        let startIdx = 0;
+        if (this.lastSeenEntryId) {
+            const foundIdx = log.findIndex(
+                (e) => e.id === this.lastSeenEntryId
+            );
+            if (foundIdx !== -1) {
+                startIdx = foundIdx + 1;
+            }
+        }
+
+        let actions = 0;
+        let chats = 0;
+        for (let i = startIdx; i < log.length; i++) {
+            if (log[i].kind === 'chat') {
+                chats++;
+            } else {
+                actions++;
+            }
+        }
+        return { actions, chats };
     }
 
     private renderEntry(entry: LogEntry): HTMLElement {

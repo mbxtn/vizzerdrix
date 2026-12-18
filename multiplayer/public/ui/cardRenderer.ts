@@ -192,7 +192,7 @@ export class CardRenderer {
 
         // Hover magnification + hovered card shortcut tracking
         cardEl.addEventListener('mouseenter', () => {
-            if (this.store.isViewingOwnZones()) {
+            if (this.store.getMyPlayer()?.cards[card.id]) {
                 this.store.setHoveredCardId(card.id);
             }
             this.magnifier.show(card, showBack);

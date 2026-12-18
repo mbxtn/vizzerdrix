@@ -2,11 +2,14 @@ import { ClientStore } from '@client-core/clientStore';
 import type { CardState, Zone } from '@shared/types';
 import { DeckArtPreloader } from './services/deckArtPreloader';
 import { ImageResizer } from './services/imageResizer';
+import { ArrowsOverlayView } from './ui/arrowsOverlayView';
 import { BattlefieldView } from './ui/battlefieldView';
 import { CardRenderer } from './ui/cardRenderer';
+import { CombatLaneView } from './ui/combatLaneView';
 import { ContextMenuController } from './ui/contextMenu';
 import { GameLogPanel } from './ui/gameLogPanel';
 import { HandView } from './ui/handView';
+import { InteractionModeController } from './ui/interactionMode';
 import { KeyboardShortcuts } from './ui/keyboardShortcuts';
 import { MagnifyPreview } from './ui/magnifyPreview';
 import { JoinGameUI } from './ui/modals/joinGameUI';
@@ -15,6 +18,7 @@ import { OptionsModal } from './ui/modals/optionsModal';
 import { PlaceholderModal } from './ui/modals/placeholderModal';
 import { SettingsManager } from './ui/modals/settingsManager';
 import { PlayerTabsBar } from './ui/playerTabsBar';
+import { StackDockView } from './ui/stackDockView';
 import { TokenSpawner } from './ui/tokenSpawner';
 import { ZoneBrowserPanel } from './ui/zoneBrowserPanel';
 import { ZonePileView } from './ui/zonePileView';
@@ -38,10 +42,12 @@ function bootstrapVizzerdrix(): void {
         settings,
     });
 
+    const interactionMode = new InteractionModeController(store, showMessage);
     const tokenSpawner = new TokenSpawner(store, settings);
     const contextMenu = new ContextMenuController({
         store,
         tokenSpawner,
+        interactionMode,
         showMessage,
     });
 
@@ -49,15 +55,46 @@ function bootstrapVizzerdrix(): void {
         contextMenu.openBottomBarMenuAt(rect.left, rect.top - 8);
     });
 
-    // Shared card click selection logic (single click, Ctrl/Cmd/Shift multi-select)
+    // Shared card click selection & interactive target/attack completion logic
     const handleCardSelectionClick = (
         e: MouseEvent | TouchEvent,
         card: CardState
     ) => {
         if (battlefieldView?.justFinishedMarquee) return;
         contextMenu.hideAll();
+
+        const mode = interactionMode.getMode();
+        if (mode.kind === 'target') {
+            const found = store.findCardGlobal(card.id);
+            if (found && found.card.zone !== 'hand' && found.card.zone !== 'library') {
+                interactionMode.completeTargetOnCard(
+                    found.card.id,
+                    found.ownerId
+                );
+                return;
+            }
+        }
+        if (mode.kind === 'attack') {
+            const found = store.findCardGlobal(card.id);
+            const myId = store.getMyPlayerId();
+            if (
+                found &&
+                myId &&
+                found.ownerId !== myId &&
+                found.card.zone === 'battlefield'
+            ) {
+                const shift = 'shiftKey' in e && e.shiftKey;
+                interactionMode.completeAttackOnCard(
+                    found.ownerId,
+                    found.card.id,
+                    shift
+                );
+                return;
+            }
+        }
+
         const me = store.getMyPlayer();
-        if (!me) return;
+        if (!me || !me.cards[card.id]) return;
 
         const isMultiModifier =
             'ctrlKey' in e && (e.ctrlKey || e.metaKey || e.shiftKey);
@@ -80,6 +117,7 @@ function bootstrapVizzerdrix(): void {
 
     // Unified screen-point drop router (used by long-press pile peek & mobile touch-drag!)
     let battlefieldView!: BattlefieldView;
+    let combatLaneView!: CombatLaneView;
 
     const handleDropCardAtScreenPoint = (
         cardId: string,
@@ -87,6 +125,62 @@ function bootstrapVizzerdrix(): void {
         clientX: number,
         clientY: number
     ) => {
+        // 1. Check touch-drop of a blocker onto an Incoming Attacker pod in the Combat Lane
+        if (
+            combatLaneView?.tryDropBlockerAtScreenPoint(
+                cardId,
+                clientX,
+                clientY
+            )
+        ) {
+            return;
+        }
+
+        // 2. Check touch-drop onto an opponent's Player Tab to declare attack!
+        const hitEl = document.elementFromPoint(
+            clientX,
+            clientY
+        ) as HTMLElement | null;
+        const tabEl = hitEl?.closest(
+            '[data-player-tab-id]'
+        ) as HTMLElement | null;
+        const myId = store.getMyPlayerId();
+        const me = store.getMyPlayer();
+        if (
+            tabEl?.dataset.playerTabId &&
+            myId &&
+            tabEl.dataset.playerTabId !== myId &&
+            me?.cards[cardId]?.zone === 'battlefield'
+        ) {
+            store.dispatch({
+                type: 'DECLARE_ATTACKERS',
+                attackerCardIds: [cardId],
+                defenderPlayerId: tabEl.dataset.playerTabId,
+                tapAttackers: true,
+            });
+            return;
+        }
+
+        // 3. Stack dock drop works regardless of viewed player tab
+        const stackEl = document.getElementById('stack-dock');
+        if (stackEl && !stackEl.classList.contains('hidden')) {
+            const sRect = stackEl.getBoundingClientRect();
+            if (
+                sRect.width > 0 &&
+                clientX >= sRect.left &&
+                clientX <= sRect.right &&
+                clientY >= sRect.top &&
+                clientY <= sRect.bottom
+            ) {
+                store.dispatch({
+                    type: 'MOVE_CARDS',
+                    cardIds: [cardId],
+                    toZone: 'stack',
+                });
+                return;
+            }
+        }
+
         if (!store.isViewingOwnZones()) return;
 
         const specificTargets: Array<{ id: string; zone: Zone }> = [
@@ -140,9 +234,36 @@ function bootstrapVizzerdrix(): void {
     battlefieldView = new BattlefieldView({
         store,
         cardRenderer,
+        magnifier,
         settings,
         onCardSelectionClick: handleCardSelectionClick,
         onTouchDropCard: handleDropCardAtScreenPoint,
+    });
+
+    combatLaneView = new CombatLaneView({
+        store,
+        cardRenderer,
+        magnifier,
+        interactionMode,
+    });
+
+    let arrowsOverlay!: ArrowsOverlayView;
+
+    const stackDockView = new StackDockView({
+        store,
+        cardRenderer,
+        magnifier,
+        interactionMode,
+        computeNextBattlefieldPoint: () =>
+            battlefieldView.computeNextHandCascadePoint(),
+        onVisibilityChange: () => arrowsOverlay?.render(),
+        onTouchDropCard: handleDropCardAtScreenPoint,
+    });
+
+    arrowsOverlay = new ArrowsOverlayView({
+        store,
+        interactionMode,
+        isStackMinimized: () => stackDockView.isMinimized(),
     });
 
     const handView = new HandView({
@@ -158,6 +279,7 @@ function bootstrapVizzerdrix(): void {
     const zoneBrowser = new ZoneBrowserPanel({
         store,
         cardRenderer,
+        interactionMode,
         onTouchDropCard: handleDropCardAtScreenPoint,
     });
 
@@ -173,6 +295,7 @@ function bootstrapVizzerdrix(): void {
             store,
             cardRenderer,
             browserPanel: zoneBrowser,
+            interactionMode,
             settings,
             showMessage,
             onDropCardAtScreenPoint: handleDropCardAtScreenPoint,
@@ -190,6 +313,7 @@ function bootstrapVizzerdrix(): void {
             store,
             cardRenderer,
             browserPanel: zoneBrowser,
+            interactionMode,
             settings,
             showMessage,
             onDropCardAtScreenPoint: handleDropCardAtScreenPoint,
@@ -207,6 +331,7 @@ function bootstrapVizzerdrix(): void {
             store,
             cardRenderer,
             browserPanel: zoneBrowser,
+            interactionMode,
             settings,
             showMessage,
             onDropCardAtScreenPoint: handleDropCardAtScreenPoint,
@@ -224,6 +349,7 @@ function bootstrapVizzerdrix(): void {
             store,
             cardRenderer,
             browserPanel: zoneBrowser,
+            interactionMode,
             settings,
             showMessage,
             onDropCardAtScreenPoint: handleDropCardAtScreenPoint,
@@ -232,7 +358,7 @@ function bootstrapVizzerdrix(): void {
         }),
     ];
 
-    const playerTabsBar = new PlayerTabsBar(store, settings);
+    const playerTabsBar = new PlayerTabsBar(store, settings, interactionMode);
     const gameLogPanel = new GameLogPanel(store, settings);
 
     new KeyboardShortcuts({
@@ -240,6 +366,7 @@ function bootstrapVizzerdrix(): void {
         tokenSpawner,
         contextMenu,
         zoneBrowser,
+        interactionMode,
     });
 
     const joinGameUI = new JoinGameUI({
@@ -257,8 +384,10 @@ function bootstrapVizzerdrix(): void {
         placeholderModal,
         showMessage,
         onLeftGame: () => {
+            interactionMode.cancel();
             zoneBrowser.close();
             magnifier.hide();
+            arrowsOverlay.render();
             joinGameUI.showJoinScreen();
         },
     });
@@ -272,7 +401,11 @@ function bootstrapVizzerdrix(): void {
             target.closest('.card') ||
             target.closest('.card-context-menu') ||
             target.closest('.card-zone-context-menu') ||
-            target.closest('#bottom-bar-context-menu')
+            target.closest('#bottom-bar-context-menu') ||
+            target.closest('#stack-dock') ||
+            target.closest('#combat-lane-bar') ||
+            target.closest('#interaction-mode-banner') ||
+            target.closest('#player-tabs-container')
         ) {
             return;
         }
@@ -289,14 +422,25 @@ function bootstrapVizzerdrix(): void {
         requestAnimationFrame(() => {
             rafPending = false;
             if (!store.getGame()) return;
+            combatLaneView.render();
+            stackDockView.render();
             battlefieldView.render();
             handView.render();
             for (const pile of zonePiles) pile.render();
             playerTabsBar.render();
             zoneBrowser.refreshIfOpen();
             gameLogPanel.render();
+            arrowsOverlay.render();
         });
     };
+
+    interactionMode.onChange((reason) => {
+        if (reason === 'pointer') {
+            arrowsOverlay.render();
+        } else {
+            scheduleRender();
+        }
+    });
 
     // React to store updates
     store.subscribe((game, meta) => {
@@ -350,8 +494,10 @@ function bootstrapVizzerdrix(): void {
             case 'isGameLogOpen':
                 gameLogPanel.syncOpenState();
                 gameLogPanel.render();
+                arrowsOverlay.render();
                 setTimeout(() => {
                     handView.applySpacingLayout();
+                    arrowsOverlay.render();
                 }, 220);
                 break;
         }

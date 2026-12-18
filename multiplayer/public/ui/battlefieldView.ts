@@ -1,5 +1,5 @@
 import type { ClientStore } from '@client-core/clientStore';
-import type { CardId, CardState, Point, Zone } from '@shared/types';
+import type { CardId, CardState, PlayerId, Point, Zone } from '@shared/types';
 import {
     cardHeightPx,
     getGridStepPx,
@@ -13,11 +13,13 @@ import {
     DRAG_MIME,
     type DragPayload,
 } from './cardRenderer';
+import type { MagnifyPreview } from './magnifyPreview';
 import type { SettingsManager } from './modals/settingsManager';
 
 export class BattlefieldView {
     private readonly store: ClientStore;
     private readonly cardRenderer: CardRenderer;
+    private readonly magnifier: MagnifyPreview;
     private readonly settings: SettingsManager;
     private readonly onCardSelectionClick: (
         e: MouseEvent | TouchEvent,
@@ -45,6 +47,7 @@ export class BattlefieldView {
     constructor(params: {
         store: ClientStore;
         cardRenderer: CardRenderer;
+        magnifier: MagnifyPreview;
         settings: SettingsManager;
         onCardSelectionClick: (
             e: MouseEvent | TouchEvent,
@@ -59,6 +62,7 @@ export class BattlefieldView {
     }) {
         this.store = params.store;
         this.cardRenderer = params.cardRenderer;
+        this.magnifier = params.magnifier;
         this.settings = params.settings;
         this.onCardSelectionClick = params.onCardSelectionClick;
         this.onTouchDropCard = params.onTouchDropCard;
@@ -314,6 +318,7 @@ export class BattlefieldView {
             cardEl.style.top = `${unitsToPx(card.y, cardWidth)}px`;
             cardEl.style.transform = card.tapped ? 'rotate(90deg)' : 'rotate(0deg)';
             cardEl.style.zIndex = '10';
+            this.appendCombatAndTargetBadges(cardEl, card, viewedId, isOwn);
             zoneEl.appendChild(cardEl);
         }
 
@@ -364,6 +369,185 @@ export class BattlefieldView {
         }
 
         container.appendChild(zoneEl);
+    }
+
+    private appendCombatAndTargetBadges(
+        cardEl: HTMLElement,
+        card: CardState,
+        ownerId: PlayerId,
+        isOwn: boolean
+    ): void {
+        const game = this.store.getGame();
+        if (!game) return;
+
+        const attackAssignment = game.combat?.[card.id];
+        const blockingAgainst = Object.values(game.combat ?? {}).filter((c) =>
+            c.blockerRefs.some(
+                (b) => b.ownerId === ownerId && b.cardId === card.id
+            )
+        );
+        const outgoingArrows = (game.arrows ?? []).filter(
+            (a) => a.fromOwnerId === ownerId && a.fromCardId === card.id
+        );
+
+        if (
+            !attackAssignment &&
+            blockingAgainst.length === 0 &&
+            outgoingArrows.length === 0
+        ) {
+            return;
+        }
+
+        // Counter-rotate when card is tapped so labels stay upright and easy to read!
+        const stackWrap = document.createElement('div');
+        stackWrap.className =
+            'absolute left-1/2 bottom-1 z-30 flex flex-col items-center gap-0.5 pointer-events-auto';
+        stackWrap.style.transform = card.tapped
+            ? 'translateX(-50%) rotate(-90deg)'
+            : 'translateX(-50%)';
+        stackWrap.style.maxWidth = '145px';
+
+        // 1. Attacking badge + live blocker feedback
+        if (attackAssignment) {
+            const defPlayer = game.players[attackAssignment.defenderPlayerId];
+            const defCard =
+                attackAssignment.defenderCardId && defPlayer
+                    ? defPlayer.cards[attackAssignment.defenderCardId]
+                    : undefined;
+            const targetName = defCard
+                ? defCard.displayName || defCard.name
+                : (defPlayer?.name ?? 'Opponent');
+
+            const atkBadge = document.createElement('div');
+            atkBadge.className =
+                'px-1.5 py-0.5 rounded text-[10px] font-bold text-white shadow-md whitespace-nowrap truncate max-w-full border border-white/25 flex items-center gap-1';
+            atkBadge.style.backgroundColor = defPlayer?.color ?? '#dc2626';
+            atkBadge.textContent = `⚔ → ${targetName}`;
+            if (isOwn) {
+                atkBadge.title = 'Click × to remove attacker from combat';
+                const xBtn = document.createElement('button');
+                xBtn.type = 'button';
+                xBtn.className =
+                    'ml-0.5 text-white/80 hover:text-white font-bold leading-none';
+                xBtn.textContent = '×';
+                xBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.store.dispatch({
+                        type: 'REMOVE_ATTACKERS',
+                        attackerCardIds: [card.id],
+                    });
+                });
+                atkBadge.appendChild(xBtn);
+            }
+            stackWrap.appendChild(atkBadge);
+
+            // Show live blockers right on the attacker so all 4 players see what's blocked vs unblocked!
+            if (attackAssignment.blockerRefs.length === 0) {
+                const unb = document.createElement('div');
+                unb.className =
+                    'px-1.5 py-0.2 rounded bg-gray-950/85 text-amber-300 border border-amber-400/40 text-[9px] font-semibold whitespace-nowrap shadow';
+                unb.textContent = 'Unblocked';
+                stackWrap.appendChild(unb);
+            } else {
+                for (const bRef of attackAssignment.blockerRefs) {
+                    const bOwner = game.players[bRef.ownerId];
+                    const bCard = bOwner?.cards[bRef.cardId];
+                    if (!bCard) continue;
+                    const blkPill = document.createElement('div');
+                    blkPill.className =
+                        'px-1.5 py-0.2 rounded bg-cyan-950/90 text-cyan-200 border border-cyan-400/50 text-[9px] font-semibold whitespace-nowrap truncate max-w-full shadow';
+                    blkPill.textContent = `🛡 ${bCard.displayName || bCard.name}`;
+                    blkPill.addEventListener('mouseenter', (e) => {
+                        e.stopPropagation();
+                        this.magnifier.show(bCard, false);
+                    });
+                    stackWrap.appendChild(blkPill);
+                }
+            }
+        }
+
+        // 2. Blocking badge on defender's battlefield creature
+        for (const blockedAtk of blockingAgainst) {
+            const atkOwner = game.players[blockedAtk.attackerOwnerId];
+            const atkCard = atkOwner?.cards[blockedAtk.attackerCardId];
+            if (!atkCard) continue;
+
+            const blkBadge = document.createElement('div');
+            blkBadge.className =
+                'px-1.5 py-0.5 rounded bg-cyan-900/95 text-cyan-100 border border-cyan-400/60 text-[9px] font-bold whitespace-nowrap truncate max-w-full shadow flex items-center gap-1';
+            blkBadge.textContent = `🛡 ${atkCard.displayName || atkCard.name}`;
+            blkBadge.addEventListener('mouseenter', (e) => {
+                e.stopPropagation();
+                this.magnifier.show(atkCard, false);
+            });
+
+            if (isOwn) {
+                const xBtn = document.createElement('button');
+                xBtn.type = 'button';
+                xBtn.className =
+                    'text-cyan-300 hover:text-white font-bold leading-none';
+                xBtn.textContent = '×';
+                xBtn.title = 'Remove block';
+                xBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.store.dispatch({
+                        type: 'REMOVE_BLOCKERS',
+                        blockerCardIds: [card.id],
+                        attackerCardId: blockedAtk.attackerCardId,
+                    });
+                });
+                blkBadge.appendChild(xBtn);
+            }
+            stackWrap.appendChild(blkBadge);
+        }
+
+        // 3. Outgoing target chips (`🎯 → Target`)
+        for (const arrow of outgoingArrows) {
+            let targetLabel = '';
+            let previewCard: CardState | null = null;
+            if (arrow.to.kind === 'player') {
+                targetLabel =
+                    game.players[arrow.to.playerId]?.name ?? 'Player';
+            } else {
+                const tOwner = game.players[arrow.to.ownerId];
+                const tCard = tOwner?.cards[arrow.to.cardId] ?? null;
+                previewCard = tCard;
+                targetLabel = tCard?.displayName || tCard?.name || 'Card';
+            }
+
+            const tBadge = document.createElement('div');
+            tBadge.className =
+                'px-1.5 py-0.2 rounded bg-amber-950/90 text-amber-200 border border-amber-400/50 text-[9px] font-semibold whitespace-nowrap truncate max-w-full shadow flex items-center gap-1';
+            tBadge.textContent = `🎯 ${targetLabel}`;
+
+            if (previewCard) {
+                const cardRef = previewCard;
+                tBadge.addEventListener('mouseenter', (e) => {
+                    e.stopPropagation();
+                    this.magnifier.show(cardRef, false);
+                });
+            }
+
+            if (isOwn) {
+                const xBtn = document.createElement('button');
+                xBtn.type = 'button';
+                xBtn.className =
+                    'text-amber-300 hover:text-white font-bold leading-none';
+                xBtn.textContent = '×';
+                xBtn.title = 'Remove target';
+                xBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.store.dispatch({
+                        type: 'CLEAR_TARGET_ARROWS',
+                        arrowId: arrow.id,
+                    });
+                });
+                tBadge.appendChild(xBtn);
+            }
+            stackWrap.appendChild(tBadge);
+        }
+
+        cardEl.appendChild(stackWrap);
     }
 
     private renderGhostOverlayCards(

@@ -1,12 +1,14 @@
 import type { ClientStore } from '@client-core/clientStore';
 import type { RelatedCardInfo } from '@client-core/scryfallClient';
 import { ZONE_LABELS, type CardState, type Zone } from '@shared/types';
+import type { InteractionModeController } from './interactionMode';
 import type { TokenSpawner } from './tokenSpawner';
 import type { ZonePileView } from './zonePileView';
 
 export class ContextMenuController {
     private readonly store: ClientStore;
     private readonly tokenSpawner: TokenSpawner;
+    private readonly interactionMode: InteractionModeController;
     private readonly showMessage: (msg: string) => void;
 
     private activePopupEl: HTMLElement | null = null;
@@ -16,10 +18,12 @@ export class ContextMenuController {
     constructor(params: {
         store: ClientStore;
         tokenSpawner: TokenSpawner;
+        interactionMode: InteractionModeController;
         showMessage: (msg: string) => void;
     }) {
         this.store = params.store;
         this.tokenSpawner = params.tokenSpawner;
+        this.interactionMode = params.interactionMode;
         this.showMessage = params.showMessage;
         this.bottomBarMenuEl = document.getElementById(
             'bottom-bar-context-menu'
@@ -99,6 +103,32 @@ export class ContextMenuController {
             });
         }
 
+        if (isOwn && zone === 'command' && cards.length > 0) {
+            const topCmd = cards[cards.length - 1];
+            this.appendMenuItem(
+                menu,
+                `⚡ Cast "${topCmd.displayName || topCmd.name}" to Stack`,
+                () => {
+                    this.store.dispatch({
+                        type: 'MOVE_CARDS',
+                        cardIds: [topCmd.id],
+                        toZone: 'stack',
+                    });
+                }
+            );
+            this.appendMenuItem(
+                menu,
+                `Put "${topCmd.displayName || topCmd.name}" Trigger on Stack`,
+                () => {
+                    this.store.dispatch({
+                        type: 'PUSH_ABILITY_TO_STACK',
+                        sourceCardId: topCmd.id,
+                        abilityCardId: `${topCmd.id}-trig-${Date.now()}`,
+                    });
+                }
+            );
+        }
+
         // Show Top Card toggle
         const topBtn = document.createElement('button');
         topBtn.className =
@@ -129,11 +159,17 @@ export class ContextMenuController {
         clientY: number,
         ownedCards: CardState[]
     ): void {
-        if (ownedCards.length === 0 || !this.store.isViewingOwnZones()) return;
+        if (ownedCards.length === 0) return;
         this.hideAll();
         this.justOpenedAt = Date.now();
 
         const cardIds = ownedCards.map((c) => c.id);
+        const game = this.store.getGame();
+        const myId = this.store.getMyPlayerId();
+        const bfCards = ownedCards.filter((c) => c.zone === 'battlefield');
+        const handCards = ownedCards.filter((c) => c.zone === 'hand');
+        const stackCards = ownedCards.filter((c) => c.zone === 'stack');
+
         const menu = document.createElement('div');
         menu.className =
             'card-context-menu fixed z-50 bg-gray-800 border border-gray-600 rounded-md shadow-lg py-1 text-sm';
@@ -146,11 +182,119 @@ export class ContextMenuController {
         } selected`;
         menu.appendChild(header);
 
+        // Combat, Targeting & Stack Quick Actions
+        if (handCards.length > 0) {
+            this.appendMenuItem(menu, '⚡ Cast / Put on Stack (S)', () => {
+                this.store.dispatch({
+                    type: 'MOVE_CARDS',
+                    cardIds: handCards.map((c) => c.id),
+                    toZone: 'stack',
+                });
+            });
+            this.appendSeparator(menu);
+        }
+
+        if (bfCards.length > 0) {
+            const bfIds = bfCards.map((c) => c.id);
+            this.appendMenuItem(menu, '⚔ Declare Attackers... (A)', () => {
+                this.interactionMode.startAttackMode(bfIds);
+            });
+
+            if (game && Object.keys(game.combat ?? {}).length > 0) {
+                this.appendMenuItem(menu, '🛡 Assign as Blocker... (B)', () => {
+                    this.interactionMode.startBlockMode(bfIds);
+                });
+            }
+
+            const isInCombat =
+                game &&
+                (bfIds.some((id) => Boolean(game.combat[id])) ||
+                    Object.values(game.combat ?? {}).some((c) =>
+                        c.blockerRefs.some(
+                            (b) =>
+                                b.ownerId === myId && bfIds.includes(b.cardId)
+                        )
+                    ));
+            if (isInCombat) {
+                this.appendMenuItem(menu, 'Remove from Combat', () => {
+                    this.store.dispatch({
+                        type: 'REMOVE_ATTACKERS',
+                        attackerCardIds: bfIds,
+                    });
+                    this.store.dispatch({
+                        type: 'REMOVE_BLOCKERS',
+                        blockerCardIds: bfIds,
+                    });
+                });
+            }
+
+            this.appendMenuItem(
+                menu,
+                '⚡ Put Trigger / Ability on Stack (S)',
+                () => {
+                    for (const c of bfCards) {
+                        this.store.dispatch({
+                            type: 'PUSH_ABILITY_TO_STACK',
+                            sourceCardId: c.id,
+                            abilityCardId: `${c.id}-trig-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+                        });
+                    }
+                }
+            );
+            if (bfCards.length === 1) {
+                this.appendMenuItem(
+                    menu,
+                    'Put Labeled Ability on Stack...',
+                    () => {
+                        const label = prompt(
+                            `Optional label for ${bfCards[0].displayName || bfCards[0].name} ability (e.g. "ETB", "Tap", "Ward"):`,
+                            ''
+                        );
+                        if (label === null) return;
+                        this.store.dispatch({
+                            type: 'PUSH_ABILITY_TO_STACK',
+                            sourceCardId: bfCards[0].id,
+                            abilityCardId: `${bfCards[0].id}-trig-${Date.now()}`,
+                            label: label.trim() || undefined,
+                        });
+                    }
+                );
+            }
+        }
+
+        if (bfCards.length === 1 || stackCards.length === 1) {
+            const srcCard = stackCards[0] ?? bfCards[0];
+            this.appendMenuItem(menu, '🎯 Point Target Arrow... (T)', () => {
+                this.interactionMode.startTargetMode(srcCard.id);
+            });
+        }
+
+        const hasOutgoingArrows =
+            game &&
+            (game.arrows ?? []).some(
+                (a) => a.fromOwnerId === myId && cardIds.includes(a.fromCardId)
+            );
+        if (hasOutgoingArrows) {
+            this.appendMenuItem(menu, 'Clear Target Arrows', () => {
+                this.store.dispatch({
+                    type: 'CLEAR_TARGET_ARROWS',
+                    fromCardIds: cardIds,
+                });
+            });
+        }
+
+        if (bfCards.length > 0 || stackCards.length > 0) {
+            this.appendSeparator(menu);
+        }
+
         const moveTargets: Array<{
             label: string;
             zone: Zone;
             position?: 'top' | 'bottom';
         }> = [
+            ...(handCards.length === 0 && stackCards.length === 0
+                ? [{ label: 'Send to Stack', zone: 'stack' as Zone }]
+                : []),
             { label: 'Send to Library (Top)', zone: 'library', position: 'top' },
             {
                 label: 'Send to Library (Bottom)',
@@ -418,9 +562,18 @@ export class ContextMenuController {
         if (!me) return;
 
         const cardEl = target.closest('.card') as HTMLElement | null;
+        const inStackDock = Boolean(target.closest('#stack-dock'));
         const inPlayOrHand = Boolean(
             target.closest('.play-zone') || target.closest('#hand-zone')
         );
+
+        if (inStackDock && cardEl?.dataset.id) {
+            const stackCard = me.cards[cardEl.dataset.id];
+            if (stackCard && stackCard.zone === 'stack') {
+                this.openCardMenu(clientX, clientY, [stackCard]);
+                return;
+            }
+        }
 
         if ((cardEl || inPlayOrHand) && this.store.isViewingOwnZones()) {
             let selectedIds = [...me.selectedCardIds];

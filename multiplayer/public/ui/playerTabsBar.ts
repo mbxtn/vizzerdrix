@@ -1,10 +1,13 @@
 import type { ClientStore, StoreChangeMeta } from '@client-core/clientStore';
 import type { PlayerId } from '@shared/types';
+import { DRAG_MIME, type DragPayload } from './cardRenderer';
+import type { InteractionModeController } from './interactionMode';
 import type { SettingsManager } from './modals/settingsManager';
 
 export class PlayerTabsBar {
     private readonly store: ClientStore;
     private readonly settings: SettingsManager;
+    private readonly interactionMode: InteractionModeController;
 
     private readonly tabsEl: HTMLElement | null;
     private readonly endTurnBtn: HTMLButtonElement | null;
@@ -16,9 +19,14 @@ export class PlayerTabsBar {
     private originalViewedId: PlayerId | null = null;
     private hoverTimer: ReturnType<typeof setTimeout> | null = null;
 
-    constructor(store: ClientStore, settings: SettingsManager) {
+    constructor(
+        store: ClientStore,
+        settings: SettingsManager,
+        interactionMode: InteractionModeController
+    ) {
         this.store = store;
         this.settings = settings;
+        this.interactionMode = interactionMode;
 
         this.tabsEl = document.getElementById('player-tabs');
         this.endTurnBtn = document.getElementById(
@@ -84,23 +92,47 @@ export class PlayerTabsBar {
             ? game.turnOrder[game.currentTurnIndex] ?? null
             : null;
 
+        const allCombat = Object.values(game.combat ?? {});
+        const mode = this.interactionMode.getMode();
+
         for (const pid of orderedIds) {
             const p = game.players[pid];
             if (!p) continue;
 
+            const isAttackableOpponent =
+                mode.kind === 'attack' && pid !== myId;
+            const outgoingAttacks = allCombat.filter(
+                (c) => c.attackerOwnerId === pid
+            ).length;
+            const incomingAttacks = allCombat.filter(
+                (c) => c.defenderPlayerId === pid
+            ).length;
+
             const btn = document.createElement('button');
+            btn.dataset.playerTabId = pid;
             btn.className =
                 'px-3 py-1.5 text-sm font-medium rounded-md transition-colors flex items-center gap-2 ' +
                 (pid === viewedId
                     ? 'bg-blue-600 text-white'
                     : 'bg-gray-700 hover:bg-gray-600 text-gray-200');
 
-            if (activeTurnId === pid) {
+            if (isAttackableOpponent) {
+                btn.classList.add(
+                    'ring-2',
+                    'ring-red-400',
+                    'cursor-crosshair'
+                );
+            } else if (activeTurnId === pid) {
                 btn.classList.add('ring-2', 'ring-yellow-400');
             }
             if (!p.isConnected) {
                 btn.classList.add('opacity-60');
             }
+
+            const colorDot = document.createElement('span');
+            colorDot.className = 'w-2 h-2 rounded-full flex-shrink-0';
+            colorDot.style.backgroundColor = p.color;
+            btn.appendChild(colorDot);
 
             const nameSpan = document.createElement('span');
             nameSpan.textContent =
@@ -108,7 +140,25 @@ export class PlayerTabsBar {
                 (p.isConnected ? '' : ' [offline]');
 
             const stats = document.createElement('div');
-            stats.className = 'flex items-center gap-2';
+            stats.className = 'flex items-center gap-1.5';
+
+            if (outgoingAttacks > 0) {
+                const atkBadge = document.createElement('span');
+                atkBadge.className =
+                    'px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-500/25 text-amber-200 border border-amber-400/50';
+                atkBadge.textContent = `⚔ ${outgoingAttacks}`;
+                atkBadge.title = `${p.name} is attacking with ${outgoingAttacks} creature${outgoingAttacks === 1 ? '' : 's'}`;
+                stats.appendChild(atkBadge);
+            }
+
+            if (incomingAttacks > 0) {
+                const defBadge = document.createElement('span');
+                defBadge.className =
+                    'px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-red-600 text-white shadow animate-pulse';
+                defBadge.textContent = `🛡 ${incomingAttacks}`;
+                defBadge.title = `${incomingAttacks} creature${incomingAttacks === 1 ? '' : 's'} attacking ${p.name}`;
+                stats.appendChild(defBadge);
+            }
 
             const lifeWrap = document.createElement('div');
             lifeWrap.className = 'flex items-center gap-1';
@@ -140,10 +190,96 @@ export class PlayerTabsBar {
             btn.appendChild(nameSpan);
             btn.appendChild(stats);
 
-            btn.addEventListener('click', () => {
+            // Extra inline pills during Attack / Target modes
+            if (isAttackableOpponent) {
+                const atkChip = document.createElement('span');
+                atkChip.className =
+                    'px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold uppercase';
+                atkChip.textContent = '⚔ Attack';
+                btn.appendChild(atkChip);
+
+                if (pid !== viewedId) {
+                    const peekChip = document.createElement('span');
+                    peekChip.className =
+                        'px-1.5 py-0.5 rounded bg-gray-900/70 hover:bg-gray-900 text-gray-200 text-[10px] border border-gray-500';
+                    peekChip.textContent = 'View Board';
+                    peekChip.title =
+                        "Switch to this player's board (e.g. to attack a Planeswalker)";
+                    peekChip.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this.cancelHoverPreview();
+                        this.store.setViewedPlayerId(pid);
+                    });
+                    btn.appendChild(peekChip);
+                }
+            } else if (mode.kind === 'target') {
+                const targetPlayerChip = document.createElement('span');
+                targetPlayerChip.className =
+                    'px-1.5 py-0.5 rounded bg-amber-500 hover:bg-amber-400 text-gray-950 text-[10px] font-bold transition-colors';
+                targetPlayerChip.textContent = '🎯 Player';
+                targetPlayerChip.title = `Target player ${p.name}`;
+                targetPlayerChip.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    this.interactionMode.completeTargetOnPlayer(pid);
+                });
+                btn.appendChild(targetPlayerChip);
+            }
+
+            btn.addEventListener('click', (e) => {
+                if (
+                    this.interactionMode.getMode().kind === 'attack' &&
+                    pid !== myId
+                ) {
+                    e.stopPropagation();
+                    this.interactionMode.completeAttackOnPlayer(
+                        pid,
+                        e.shiftKey
+                    );
+                    return;
+                }
                 this.cancelHoverPreview();
                 this.store.setViewedPlayerId(pid);
             });
+
+            // Drag & drop owned battlefield creatures directly onto an opponent's Player Tab to declare attack!
+            if (pid !== myId) {
+                btn.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+                    btn.classList.add('ring-2', 'ring-red-400');
+                });
+                btn.addEventListener('dragleave', () => {
+                    if (this.interactionMode.getMode().kind !== 'attack') {
+                        btn.classList.remove('ring-red-400');
+                        if (activeTurnId !== pid) {
+                            btn.classList.remove('ring-2');
+                        }
+                    }
+                });
+                btn.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const raw = e.dataTransfer?.getData(DRAG_MIME);
+                    if (!raw) return;
+                    try {
+                        const payload = JSON.parse(raw) as DragPayload;
+                        const liveMe = this.store.getMyPlayer();
+                        const validAttackers = (payload.cardIds ?? []).filter(
+                            (id) => liveMe?.cards[id]?.zone === 'battlefield'
+                        );
+                        if (validAttackers.length > 0) {
+                            this.store.dispatch({
+                                type: 'DECLARE_ATTACKERS',
+                                attackerCardIds: validAttackers,
+                                defenderPlayerId: pid,
+                                tapAttackers: !e.shiftKey,
+                            });
+                        }
+                    } catch {
+                        // Ignore malformed drag payload
+                    }
+                });
+            }
 
             btn.addEventListener('mouseenter', () => {
                 if (

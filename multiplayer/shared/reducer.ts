@@ -5,6 +5,7 @@ import {
 } from './gameLog';
 import type { GameAction, SpawnCardSpec } from './protocol';
 import {
+    type ArrowTarget,
     type CardId,
     type CardState,
     DEFAULT_STARTING_LIFE,
@@ -52,6 +53,7 @@ export function createEmptyZones(): Record<Zone, CardId[]> {
         graveyard: [],
         hand: [],
         library: [],
+        stack: [],
     };
 }
 
@@ -66,8 +68,63 @@ export function createEmptyGame(roomName: string): GameState {
         currentTurnIndex: 0,
         turnOrderSet: false,
         round: 1,
+        stack: [],
+        combat: {},
+        arrows: [],
         log: [],
     };
+}
+
+export function pruneDanglingRelations(state: GameState): void {
+    state.stack = (state.stack ?? []).filter((item) => {
+        const c = state.players[item.ownerId]?.cards[item.cardId];
+        return Boolean(c && c.zone === 'stack');
+    });
+
+    const nextCombat: GameState['combat'] = {};
+    for (const [attackerId, assignment] of Object.entries(state.combat ?? {})) {
+        const attacker =
+            state.players[assignment.attackerOwnerId]?.cards[attackerId];
+        const defenderPlayer = state.players[assignment.defenderPlayerId];
+        if (!attacker || attacker.zone !== 'battlefield' || !defenderPlayer) {
+            continue;
+        }
+        let defenderCardId = assignment.defenderCardId;
+        if (defenderCardId) {
+            const defCard = defenderPlayer.cards[defenderCardId];
+            if (!defCard || defCard.zone !== 'battlefield') {
+                defenderCardId = undefined;
+            }
+        }
+        const blockerRefs = assignment.blockerRefs.filter((b) => {
+            const bc = state.players[b.ownerId]?.cards[b.cardId];
+            return Boolean(bc && bc.zone === 'battlefield');
+        });
+        nextCombat[attackerId] = {
+            ...assignment,
+            defenderCardId,
+            blockerRefs,
+        };
+    }
+    state.combat = nextCombat;
+
+    state.arrows = (state.arrows ?? []).filter((arrow) => {
+        const fromCard =
+            state.players[arrow.fromOwnerId]?.cards[arrow.fromCardId];
+        if (
+            !fromCard ||
+            (fromCard.zone !== 'battlefield' && fromCard.zone !== 'stack')
+        ) {
+            return false;
+        }
+        if (arrow.to.kind === 'player') {
+            return Boolean(state.players[arrow.to.playerId]);
+        }
+        const toCard = state.players[arrow.to.ownerId]?.cards[arrow.to.cardId];
+        return Boolean(
+            toCard && toCard.zone !== 'library' && toCard.zone !== 'hand'
+        );
+    });
 }
 
 function buildDeckCards(
@@ -240,11 +297,15 @@ export function advanceTurnSkippingDisconnected(
         state.turnOrderSet = false;
         state.currentTurnIndex = 0;
         state.round = 1;
+        state.combat = {};
+        state.arrows = [];
         state.stateVersion++;
         return { state, changed: true };
     }
 
     state.currentTurnIndex = nextIndex;
+    state.combat = {};
+    state.arrows = [];
     state.stateVersion++;
 
     if (recordLog) {
@@ -331,6 +392,28 @@ export function applyGameAction(
                 // Remove from current zone array
                 removeCardFromZoneList(player, cardId, fromZone);
 
+                if (fromZone === 'stack') {
+                    state.stack = state.stack.filter(
+                        (s) =>
+                            !(s.cardId === cardId && s.ownerId === actorId)
+                    );
+                }
+
+                // Leaving stack rules for triggers & spell copies
+                if (fromZone === 'stack' && toZone !== 'stack') {
+                    if (
+                        card.isToken &&
+                        (card.tokenKind === 'trigger' ||
+                            toZone !== 'battlefield')
+                    ) {
+                        const bucket = movedByOrigin.get(fromZone) ?? [];
+                        bucket.push(card.displayName || card.name);
+                        movedByOrigin.set(fromZone, bucket);
+                        delete player.cards[cardId];
+                        continue;
+                    }
+                }
+
                 // Leaving battlefield rules
                 if (fromZone === 'battlefield' && toZone !== 'battlefield') {
                     if (card.isToken) {
@@ -342,6 +425,17 @@ export function applyGameAction(
                     card.counters = 0;
                     card.flipped = false;
                     card.fromHandCascade = false;
+                }
+
+                // Clear active arrows originating from this card when it changes zones (except entering stack)
+                if (fromZone !== toZone) {
+                    state.arrows = state.arrows.filter(
+                        (a) =>
+                            !(
+                                a.fromCardId === cardId &&
+                                a.fromOwnerId === actorId
+                            )
+                    );
                 }
 
                 // Entering battlefield from another zone
@@ -369,6 +463,14 @@ export function applyGameAction(
                     player.zones.library.unshift(cardId);
                 } else {
                     player.zones[toZone].push(cardId);
+                }
+
+                if (toZone === 'stack') {
+                    state.stack = state.stack.filter(
+                        (s) =>
+                            !(s.cardId === cardId && s.ownerId === actorId)
+                    );
+                    state.stack.push({ cardId, ownerId: actorId });
                 }
 
                 if (fromZone !== toZone) {
@@ -615,6 +717,349 @@ export function applyGameAction(
             break;
         }
 
+        case 'PUSH_ABILITY_TO_STACK': {
+            const source = player.cards[action.sourceCardId];
+            if (!source) return prevState;
+
+            const existingIds = new Set<string>();
+            for (const p of Object.values(state.players)) {
+                for (const cid of Object.keys(p.cards)) {
+                    existingIds.add(cid);
+                }
+            }
+
+            let abilityId = action.abilityCardId;
+            if (!abilityId || existingIds.has(abilityId)) {
+                let idx = Object.keys(player.cards).length;
+                abilityId = `${actorId}-trig-${now}-${idx++}`;
+                while (existingIds.has(abilityId)) {
+                    abilityId = `${actorId}-trig-${now}-${idx++}`;
+                }
+            }
+
+            const cleanLabel = action.label?.trim();
+            const baseName = source.displayName || source.name;
+            const triggerCard: CardState = {
+                id: abilityId,
+                name: source.name,
+                displayName: cleanLabel
+                    ? `${baseName} (${cleanLabel})`
+                    : `${baseName} [Trigger]`,
+                scryfallId: source.scryfallId,
+                zone: 'stack',
+                isCommander: false,
+                isToken: true,
+                tokenKind: 'trigger',
+                x: 0,
+                y: 0,
+                tapped: false,
+                flipped: source.flipped,
+                counters: 0,
+            };
+
+            player.cards[abilityId] = triggerCard;
+            player.zones.stack.push(abilityId);
+            state.stack.push({ cardId: abilityId, ownerId: actorId });
+
+            if (recordLog) {
+                state.log = appendAndCoalesceLog(
+                    state.log,
+                    createLogEntry({
+                        now,
+                        kind: 'action',
+                        meta: {
+                            type: 'stack_ability',
+                            sourceName: baseName,
+                            label: cleanLabel || undefined,
+                        },
+                        player,
+                    })
+                );
+            }
+            break;
+        }
+
+        case 'DECLARE_ATTACKERS': {
+            const defender = state.players[action.defenderPlayerId];
+            if (!defender || action.defenderPlayerId === actorId) {
+                return prevState;
+            }
+            let validDefenderCardId: CardId | undefined;
+            if (action.defenderCardId) {
+                const dc = defender.cards[action.defenderCardId];
+                if (dc && dc.zone === 'battlefield') {
+                    validDefenderCardId = dc.id;
+                }
+            }
+
+            const declaredNames: string[] = [];
+            for (const cardId of action.attackerCardIds) {
+                const card = player.cards[cardId];
+                if (!card || card.zone !== 'battlefield') continue;
+
+                if (action.tapAttackers && !card.tapped) {
+                    card.tapped = true;
+                }
+
+                const prev = state.combat[cardId];
+                const keepBlockers =
+                    prev &&
+                    prev.defenderPlayerId === action.defenderPlayerId &&
+                    prev.defenderCardId === validDefenderCardId;
+
+                state.combat[cardId] = {
+                    attackerCardId: cardId,
+                    attackerOwnerId: actorId,
+                    defenderPlayerId: action.defenderPlayerId,
+                    defenderCardId: validDefenderCardId,
+                    blockerRefs: keepBlockers ? prev.blockerRefs : [],
+                };
+                declaredNames.push(card.displayName || card.name);
+            }
+
+            if (declaredNames.length === 0) return prevState;
+
+            if (recordLog) {
+                const defTargetLabel = validDefenderCardId
+                    ? `${defender.cards[validDefenderCardId]?.displayName || defender.cards[validDefenderCardId]?.name} (${defender.name})`
+                    : defender.name;
+                state.log = appendAndCoalesceLog(
+                    state.log,
+                    createLogEntry({
+                        now,
+                        kind: 'action',
+                        meta: {
+                            type: 'declare_attackers',
+                            defenderName: defTargetLabel,
+                            attackerNames: declaredNames,
+                        },
+                        player,
+                    })
+                );
+            }
+            break;
+        }
+
+        case 'REMOVE_ATTACKERS': {
+            let changed = false;
+            for (const cardId of action.attackerCardIds) {
+                const existing = state.combat[cardId];
+                if (existing && existing.attackerOwnerId === actorId) {
+                    delete state.combat[cardId];
+                    changed = true;
+                }
+            }
+            if (!changed) return prevState;
+            break;
+        }
+
+        case 'ASSIGN_BLOCKERS': {
+            const assignment = state.combat[action.attackerCardId];
+            if (!assignment) return prevState;
+
+            const attackerOwner = state.players[assignment.attackerOwnerId];
+            const attackerCard = attackerOwner?.cards[action.attackerCardId];
+            if (!attackerCard) return prevState;
+
+            const assignedNames: string[] = [];
+            for (const blockerId of action.blockerCardIds) {
+                const blockerCard = player.cards[blockerId];
+                if (!blockerCard || blockerCard.zone !== 'battlefield') continue;
+
+                const alreadyOnThisAttacker = assignment.blockerRefs.some(
+                    (b) => b.cardId === blockerId && b.ownerId === actorId
+                );
+
+                // Toggle off if single-clicking/dragging the same blocker onto the same attacker again
+                if (
+                    alreadyOnThisAttacker &&
+                    action.blockerCardIds.length === 1
+                ) {
+                    assignment.blockerRefs = assignment.blockerRefs.filter(
+                        (b) =>
+                            !(b.cardId === blockerId && b.ownerId === actorId)
+                    );
+                    continue;
+                }
+
+                // Unless additive (Shift-block for multi-attacker blockers), move blocker from other attackers
+                if (!action.additive) {
+                    for (const [otherAtkId, otherAssign] of Object.entries(
+                        state.combat
+                    )) {
+                        if (otherAtkId === action.attackerCardId) continue;
+                        otherAssign.blockerRefs =
+                            otherAssign.blockerRefs.filter(
+                                (b) =>
+                                    !(
+                                        b.cardId === blockerId &&
+                                        b.ownerId === actorId
+                                    )
+                            );
+                    }
+                }
+
+                if (!alreadyOnThisAttacker) {
+                    assignment.blockerRefs.push({
+                        cardId: blockerId,
+                        ownerId: actorId,
+                    });
+                    assignedNames.push(
+                        blockerCard.displayName || blockerCard.name
+                    );
+                }
+            }
+
+            if (recordLog && assignedNames.length > 0) {
+                state.log = appendAndCoalesceLog(
+                    state.log,
+                    createLogEntry({
+                        now,
+                        kind: 'action',
+                        meta: {
+                            type: 'assign_blockers',
+                            attackerName:
+                                attackerCard.displayName || attackerCard.name,
+                            blockerNames: assignedNames,
+                        },
+                        player,
+                    })
+                );
+            }
+            break;
+        }
+
+        case 'REMOVE_BLOCKERS': {
+            const targetSet = new Set(action.blockerCardIds);
+            for (const [atkId, assignment] of Object.entries(state.combat)) {
+                if (action.attackerCardId && atkId !== action.attackerCardId) {
+                    continue;
+                }
+                assignment.blockerRefs = assignment.blockerRefs.filter(
+                    (b) => !(b.ownerId === actorId && targetSet.has(b.cardId))
+                );
+            }
+            break;
+        }
+
+        case 'CLEAR_COMBAT': {
+            if (Object.keys(state.combat).length === 0) return prevState;
+            state.combat = {};
+            break;
+        }
+
+        case 'ADD_TARGET_ARROW': {
+            const sourceCard = player.cards[action.fromCardId];
+            if (
+                !sourceCard ||
+                (sourceCard.zone !== 'battlefield' &&
+                    sourceCard.zone !== 'stack')
+            ) {
+                return prevState;
+            }
+
+            let targetLabel = '';
+            const to: ArrowTarget = action.to;
+            if (to.kind === 'player') {
+                const targetPlayer = state.players[to.playerId];
+                if (!targetPlayer) return prevState;
+                targetLabel = targetPlayer.name;
+            } else {
+                const targetOwner = state.players[to.ownerId];
+                const targetCard = targetOwner?.cards[to.cardId];
+                if (
+                    !targetOwner ||
+                    !targetCard ||
+                    targetCard.zone === 'library' ||
+                    targetCard.zone === 'hand'
+                ) {
+                    return prevState;
+                }
+                if (
+                    to.ownerId === actorId &&
+                    to.cardId === action.fromCardId
+                ) {
+                    return prevState;
+                }
+                const cName = targetCard.displayName || targetCard.name;
+                targetLabel =
+                    to.ownerId === actorId
+                        ? cName
+                        : `${cName} (${targetOwner.name})`;
+            }
+
+            // Toggle off if identical arrow already exists
+            const existingIdx = state.arrows.findIndex(
+                (a) =>
+                    a.fromOwnerId === actorId &&
+                    a.fromCardId === action.fromCardId &&
+                    a.to.kind === to.kind &&
+                    (to.kind === 'player'
+                        ? a.to.kind === 'player' &&
+                          a.to.playerId === to.playerId
+                        : a.to.kind === 'card' &&
+                          a.to.cardId === to.cardId &&
+                          a.to.ownerId === to.ownerId)
+            );
+            if (existingIdx >= 0) {
+                state.arrows.splice(existingIdx, 1);
+                break;
+            }
+
+            const arrowId =
+                action.arrowId ||
+                `arr-${actorId}-${now}-${state.arrows.length + 1}`;
+            state.arrows.push({
+                id: arrowId,
+                fromCardId: action.fromCardId,
+                fromOwnerId: actorId,
+                to,
+                createdAt: now,
+            });
+
+            if (recordLog) {
+                state.log = appendAndCoalesceLog(
+                    state.log,
+                    createLogEntry({
+                        now,
+                        kind: 'action',
+                        meta: {
+                            type: 'target_arrow',
+                            sourceName:
+                                sourceCard.displayName || sourceCard.name,
+                            targetName: targetLabel,
+                        },
+                        player,
+                    })
+                );
+            }
+            break;
+        }
+
+        case 'CLEAR_TARGET_ARROWS': {
+            const before = state.arrows.length;
+            if (action.arrowId) {
+                state.arrows = state.arrows.filter(
+                    (a) => a.id !== action.arrowId
+                );
+            } else if (action.fromCardIds && action.fromCardIds.length > 0) {
+                const idSet = new Set(action.fromCardIds);
+                state.arrows = state.arrows.filter(
+                    (a) =>
+                        !(
+                            a.fromOwnerId === actorId &&
+                            idSet.has(a.fromCardId)
+                        )
+                );
+            } else {
+                state.arrows = state.arrows.filter(
+                    (a) => a.fromOwnerId !== actorId
+                );
+            }
+            if (state.arrows.length === before) return prevState;
+            break;
+        }
+
         case 'ADJUST_LIFE': {
             const startLife = player.life;
             let endLife = startLife;
@@ -661,6 +1106,8 @@ export function applyGameAction(
             state.currentTurnIndex = 0;
             state.turnOrderSet = true;
             state.round = 1;
+            state.combat = {};
+            state.arrows = [];
 
             if (recordLog) {
                 const orderedNames = connectedPlayerIds.map(
@@ -746,6 +1193,7 @@ export function applyGameAction(
                 graveyard: [],
                 hand: [],
                 library: libraryIds,
+                stack: [],
             };
             player.selectedCardIds = [];
             player.life = DEFAULT_STARTING_LIFE;
@@ -801,6 +1249,7 @@ export function applyGameAction(
         }
     }
 
+    pruneDanglingRelations(state);
     state.stateVersion++;
     return state;
 }

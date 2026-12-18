@@ -5,10 +5,12 @@ import {
     DRAG_MIME,
     type DragPayload,
 } from './cardRenderer';
+import type { InteractionModeController } from './interactionMode';
 
 export class ZoneBrowserPanel {
     private readonly store: ClientStore;
     private readonly cardRenderer: CardRenderer;
+    private readonly interactionMode?: InteractionModeController;
     private readonly onTouchDropCard: (
         cardId: string,
         sourceZone: Zone,
@@ -23,6 +25,7 @@ export class ZoneBrowserPanel {
     constructor(params: {
         store: ClientStore;
         cardRenderer: CardRenderer;
+        interactionMode?: InteractionModeController;
         onTouchDropCard: (
             cardId: string,
             sourceZone: Zone,
@@ -32,6 +35,7 @@ export class ZoneBrowserPanel {
     }) {
         this.store = params.store;
         this.cardRenderer = params.cardRenderer;
+        this.interactionMode = params.interactionMode;
         this.onTouchDropCard = params.onTouchDropCard;
     }
 
@@ -156,6 +160,17 @@ export class ZoneBrowserPanel {
                 location: 'panel',
                 isInteractable: isOwn,
                 showBack: !isOwn && zone === 'library',
+                onClick: () => {
+                    if (
+                        zone !== 'library' &&
+                        this.interactionMode?.getMode().kind === 'target'
+                    ) {
+                        this.interactionMode.completeTargetOnCard(
+                            card.id,
+                            playerId
+                        );
+                    }
+                },
                 onDragStart: (e) => {
                     if (!e.dataTransfer) return;
                     const payload: DragPayload = {

@@ -8,6 +8,7 @@ export const ZONES = [
     'graveyard',
     'hand',
     'library',
+    'stack',
 ] as const;
 
 export type Zone = (typeof ZONES)[number];
@@ -19,9 +20,10 @@ export const ZONE_LABELS: Record<Zone, string> = {
     graveyard: 'Graveyard',
     hand: 'Hand',
     library: 'Library',
+    stack: 'Stack',
 };
 
-export type TokenKind = 'placeholder' | 'copy' | 'related';
+export type TokenKind = 'placeholder' | 'copy' | 'related' | 'trigger';
 
 /**
  * Coordinates on the battlefield are stored in normalized card-width units
@@ -91,6 +93,36 @@ export interface PlayerState {
     initialDeck: DeckDefinition;
 }
 
+export interface StackItemRef {
+    cardId: CardId;
+    ownerId: PlayerId;
+}
+
+export interface CombatBlockerRef {
+    cardId: CardId;
+    ownerId: PlayerId;
+}
+
+export interface CombatAssignment {
+    attackerCardId: CardId;
+    attackerOwnerId: PlayerId;
+    defenderPlayerId: PlayerId;
+    defenderCardId?: CardId;
+    blockerRefs: CombatBlockerRef[];
+}
+
+export type ArrowTarget =
+    | { kind: 'card'; cardId: CardId; ownerId: PlayerId }
+    | { kind: 'player'; playerId: PlayerId };
+
+export interface TargetArrow {
+    id: string;
+    fromCardId: CardId;
+    fromOwnerId: PlayerId;
+    to: ArrowTarget;
+    createdAt: number;
+}
+
 export type LogKind = 'system' | 'action' | 'turn' | 'chat';
 
 export type LogMeta =
@@ -103,6 +135,10 @@ export type LogMeta =
     | { type: 'counters_set'; cardNames: string[]; value: number }
     | { type: 'shuffle'; zone: Zone }
     | { type: 'spawn'; tokenKind: TokenKind; cardName: string; count: number }
+    | { type: 'stack_ability'; sourceName: string; label?: string }
+    | { type: 'declare_attackers'; defenderName: string; attackerNames: string[] }
+    | { type: 'assign_blockers'; attackerName: string; blockerNames: string[] }
+    | { type: 'target_arrow'; sourceName: string; targetName: string }
     | { type: 'life'; startLife: number; endLife: number; delta: number }
     | { type: 'reset' }
     | { type: 'turn_order'; playerNames: string[] }
@@ -132,6 +168,12 @@ export interface GameState {
     currentTurnIndex: number;
     turnOrderSet: boolean;
     round: number;
+    /** Global LIFO spell & ability stack (index 0 = bottom/oldest, last index = top/newest to resolve). */
+    stack: StackItemRef[];
+    /** Active combat attacker & blocker assignments keyed by attackerCardId. */
+    combat: Record<CardId, CombatAssignment>;
+    /** Active visual targeting arrows between cards and players. */
+    arrows: TargetArrow[];
     log: LogEntry[];
 }
 
