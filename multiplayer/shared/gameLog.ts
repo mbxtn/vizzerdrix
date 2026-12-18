@@ -100,6 +100,8 @@ export function describeLogMeta(meta: LogMeta, playerName?: string): string {
                     return `${actor} left the game`;
             }
         }
+        case 'room_visibility':
+            return `${actor} made the room ${meta.isPublic ? 'public on Open Rooms' : 'private'}`;
         case 'chat':
             return '';
     }

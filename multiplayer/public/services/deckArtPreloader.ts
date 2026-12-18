@@ -2,7 +2,7 @@ import {
     type ImageSizeVariant,
     ScryfallClient,
 } from '@client-core/scryfallClient';
-import type { GameState, PlayerId } from '@shared/types';
+import type { DeckCardSpec, GameState, PlayerId } from '@shared/types';
 
 /**
  * Priority tiers:
@@ -77,6 +77,48 @@ export class DeckArtPreloader {
             if (this.scryfall.hasBackFace({ name })) {
                 const backUrl = this.scryfall.getCardImageUri(
                     { name, flipped: true },
+                    size,
+                    useProxy
+                );
+                if (backUrl) this.enqueue(backUrl, 1);
+            }
+        }
+    }
+
+    /**
+     * Preloads and decodes unique card images for a saved deck's DeckCardSpec list
+     * while the player is browsing the Home Page so entering a game renders immediately.
+     */
+    preloadDeckSpecs(
+        specs: DeckCardSpec[],
+        size: ImageSizeVariant = 'normal',
+        useProxy = false
+    ): void {
+        const seen = new Set<string>();
+        for (const spec of specs) {
+            const key = spec.scryfallId || spec.name;
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+
+            const frontUrl = this.scryfall.getCardImageUri(
+                { name: spec.name, scryfallId: spec.scryfallId, flipped: false },
+                size,
+                useProxy
+            );
+            if (frontUrl) this.enqueue(frontUrl, 1);
+
+            if (
+                this.scryfall.hasBackFace({
+                    name: spec.name,
+                    scryfallId: spec.scryfallId,
+                })
+            ) {
+                const backUrl = this.scryfall.getCardImageUri(
+                    {
+                        name: spec.name,
+                        scryfallId: spec.scryfallId,
+                        flipped: true,
+                    },
                     size,
                     useProxy
                 );

@@ -10,17 +10,22 @@ import type {
     CardState,
     DeckCardSpec,
     GameState,
+    LobbyOverview,
     PlayerId,
     PlayerState,
     Zone,
 } from '@shared/types';
+import { DeckLibrary, type SavedDeck } from './deckLibrary';
 import { ScryfallClient } from './scryfallClient';
 import { SocketClient } from './socketClient';
 import {
-    clearSavedSession,
     createDefaultStorage,
+    loadPreferredDisplayName,
     loadSavedSession,
+    loadSavedSessions,
+    removeSavedSession,
     type SavedSessionInfo,
+    savePreferredDisplayName,
     saveSessionInfo,
     type StorageAdapter,
 } from './storage';
@@ -55,6 +60,7 @@ export class ClientStore {
     readonly socketClient: SocketClient;
     readonly scryfall: ScryfallClient;
     readonly storage: StorageAdapter;
+    readonly deckLibrary: DeckLibrary;
 
     private authoritativeGame: GameState | null = null;
     private optimisticGame: GameState | null = null;
@@ -68,6 +74,7 @@ export class ClientStore {
     private connected = false;
 
     private listeners = new Set<StoreListener>();
+    private lobbyListeners = new Set<() => void>();
     private loadingIdsInFlight = new Set<string>();
     private loadingNamesInFlight = new Set<string>();
     private backgroundRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -78,11 +85,14 @@ export class ClientStore {
         socketClient?: SocketClient;
         scryfall?: ScryfallClient;
         storage?: StorageAdapter;
+        deckLibrary?: DeckLibrary;
     }) {
         this.storage = options?.storage ?? createDefaultStorage();
         this.scryfall =
             options?.scryfall ??
             new ScryfallClient({ storage: this.storage });
+        this.deckLibrary =
+            options?.deckLibrary ?? new DeckLibrary(this.storage);
         this.socketClient = options?.socketClient ?? new SocketClient();
 
         this.bindSocketEvents();
@@ -91,6 +101,7 @@ export class ClientStore {
     private bindSocketEvents(): void {
         this.socketClient.onConnect(() => {
             this.connected = true;
+            this.notifyLobbyChanged();
         });
 
         this.socketClient.onDisconnect(() => {
@@ -105,6 +116,21 @@ export class ClientStore {
         this.socketClient.onSelectionUpdate((payload: SelectionBroadcast) => {
             this.acceptSelectionBroadcast(payload);
         });
+
+        this.socketClient.onLobbyChanged(() => {
+            this.notifyLobbyChanged();
+        });
+    }
+
+    onLobbyChange(fn: () => void): () => void {
+        this.lobbyListeners.add(fn);
+        return () => this.lobbyListeners.delete(fn);
+    }
+
+    private notifyLobbyChanged(): void {
+        for (const fn of this.lobbyListeners) {
+            fn();
+        }
     }
 
     subscribe(listener: StoreListener): () => void {
@@ -172,6 +198,58 @@ export class ClientStore {
         return loadSavedSession(this.storage);
     }
 
+    getSavedSessions(): SavedSessionInfo[] {
+        return loadSavedSessions(this.storage);
+    }
+
+    dismissSavedSession(roomName: string, playerId?: PlayerId): void {
+        removeSavedSession(this.storage, roomName, playerId);
+        this.notifyLobbyChanged();
+    }
+
+    getPreferredDisplayName(): string {
+        return loadPreferredDisplayName(this.storage);
+    }
+
+    setPreferredDisplayName(name: string): void {
+        savePreferredDisplayName(this.storage, name);
+    }
+
+    async fetchLobbyOverview(): Promise<LobbyOverview> {
+        const saved = this.getSavedSessions();
+        const preferredName = this.getPreferredDisplayName();
+        const candidates = saved.map((s) => ({
+            roomName: s.roomName,
+            playerId: s.playerId,
+            sessionToken: s.sessionToken,
+            displayName: s.displayName || preferredName || undefined,
+        }));
+
+        const overview = await this.socketClient.getLobbyOverview(candidates);
+
+        // Automatically prune any saved sessions whose room or player seat expired on the server.
+        // Note: `overview.rooms` only includes public rooms, whereas `overview.rejoinable` verifies
+        // both public and private active seats matching our saved candidates.
+        const validRejoinRooms = new Set(
+            overview.rejoinable.map((r) => r.roomName)
+        );
+        const validRejoinKeys = new Set(
+            overview.rejoinable.map((r) => `${r.roomName}:${r.playerId}`)
+        );
+        for (const s of saved) {
+            if (!validRejoinRooms.has(s.roomName)) {
+                removeSavedSession(this.storage, s.roomName, s.playerId);
+            } else if (
+                s.playerId &&
+                !validRejoinKeys.has(`${s.roomName}:${s.playerId}`)
+            ) {
+                removeSavedSession(this.storage, s.roomName, s.playerId);
+            }
+        }
+
+        return overview;
+    }
+
     /**
      * Resolves card names against ScryfallClient into DeckCardSpec[] carrying Scryfall UUIDs.
      */
@@ -185,20 +263,17 @@ export class ClientStore {
         });
     }
 
-    async joinGame(params: {
+    async joinGameWithSpecs(params: {
         roomName: string;
         displayName: string;
-        commanderNames: string[];
-        libraryNames: string[];
+        commanders: DeckCardSpec[];
+        library: DeckCardSpec[];
     }): Promise<JoinGameResponse> {
-        const commanders = this.buildDeckSpecs(params.commanderNames);
-        const library = this.buildDeckSpecs(params.libraryNames);
-
         const res = await this.socketClient.joinGame({
             roomName: params.roomName,
             displayName: params.displayName,
-            commanders,
-            library,
+            commanders: params.commanders,
+            library: params.library,
         });
 
         this.myPlayerId = res.playerId;
@@ -218,21 +293,55 @@ export class ClientStore {
         return res;
     }
 
-    async rejoinGame(params: {
+    async joinGameWithSavedDeck(params: {
         roomName: string;
         displayName: string;
+        deck: SavedDeck;
+    }): Promise<JoinGameResponse> {
+        return this.joinGameWithSpecs({
+            roomName: params.roomName,
+            displayName: params.displayName,
+            commanders: params.deck.commanders,
+            library: params.deck.library,
+        });
+    }
+
+    async joinGame(params: {
+        roomName: string;
+        displayName: string;
+        commanderNames: string[];
+        libraryNames: string[];
+    }): Promise<JoinGameResponse> {
+        const commanders = this.buildDeckSpecs(params.commanderNames);
+        const library = this.buildDeckSpecs(params.libraryNames);
+        return this.joinGameWithSpecs({
+            roomName: params.roomName,
+            displayName: params.displayName,
+            commanders,
+            library,
+        });
+    }
+
+    async rejoinGame(params: {
+        roomName: string;
+        displayName?: string;
+        playerId?: PlayerId;
     }): Promise<RejoinGameResponse> {
-        const saved = this.getSavedSession();
-        const useSavedToken =
-            saved &&
-            saved.roomName === params.roomName &&
-            (!params.displayName || saved.displayName === params.displayName);
+        const savedList = this.getSavedSessions();
+        const matchedSaved = savedList.find(
+            (s) =>
+                s.roomName === params.roomName &&
+                ((params.playerId && s.playerId === params.playerId) ||
+                    (!params.playerId &&
+                        (!params.displayName ||
+                            s.displayName === params.displayName)))
+        );
 
         const res = await this.socketClient.rejoinGame({
             roomName: params.roomName,
-            displayName: params.displayName,
-            playerId: useSavedToken ? saved.playerId : undefined,
-            sessionToken: useSavedToken ? saved.sessionToken : undefined,
+            displayName: params.displayName || matchedSaved?.displayName,
+            playerId: matchedSaved?.playerId ?? params.playerId,
+            sessionToken: matchedSaved?.sessionToken,
         });
 
         this.myPlayerId = res.playerId;
@@ -242,7 +351,10 @@ export class ClientStore {
         this.nextSeq = (res.game.ackSeq[res.playerId] ?? 0) + 1;
 
         const actualName =
-            res.game.players[res.playerId]?.name ?? params.displayName;
+            res.game.players[res.playerId]?.name ??
+            params.displayName ??
+            matchedSaved?.displayName ??
+            'Player';
         saveSessionInfo(this.storage, {
             roomName: params.roomName,
             displayName: actualName,
@@ -255,8 +367,12 @@ export class ClientStore {
     }
 
     async leaveGame(): Promise<void> {
+        const leavingRoom = this.authoritativeGame?.roomName;
+        const leavingPlayerId = this.myPlayerId ?? undefined;
         await this.socketClient.leaveGame();
-        clearSavedSession(this.storage);
+        if (leavingRoom) {
+            removeSavedSession(this.storage, leavingRoom, leavingPlayerId);
+        }
         this.authoritativeGame = null;
         this.optimisticGame = null;
         this.myPlayerId = null;

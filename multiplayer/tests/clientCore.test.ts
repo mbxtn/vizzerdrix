@@ -5,13 +5,16 @@ import { io as createIoClient } from 'socket.io-client';
 import { describe, expect, it } from 'vitest';
 import {
     ClientStore,
+    DeckLibrary,
+    loadSavedSessions,
     MemoryStorage,
     parseDecklist,
+    saveSessionInfo,
     ScryfallClient,
     SocketClient,
     type TypedClientSocket,
 } from '@client-core/index';
-import { RoomManager } from '../server/roomManager';
+import { EMPTY_ROOM_EXPIRY_MS, RoomManager } from '../server/roomManager';
 
 describe('deckParser', () => {
     it('parses Arena, MTGO, Moxfield, and section-header formats', () => {
@@ -178,6 +181,200 @@ describe('ClientStore optimistic sync', () => {
         expect(logs[logs.length - 1].text).toContain('lost 1 life');
 
         rawSocket.disconnect();
+        await new Promise<void>((resolve) => io.close(() => resolve()));
+    });
+});
+
+describe('DeckLibrary & Lobby Overview / Multi-Room Rejoin', () => {
+    it('supports full DeckLibrary CRUD, commander fallback naming, and storage persistence', () => {
+        const storage = new MemoryStorage();
+        const lib = new DeckLibrary(storage);
+
+        // Save with empty name -> defaults to commander name
+        const d1 = lib.saveDeck(
+            {
+                name: '   ',
+                rawDecklist: 'Commander\n1 Orvar, the All-Form\nDeck\n30 Island',
+                commanders: [{ name: 'Orvar, the All-Form', scryfallId: 'id-orvar' }],
+                library: [{ name: 'Island', scryfallId: 'id-island' }],
+                coverArtUri: 'https://cards.scryfall.io/art_crop/orvar.jpg',
+            },
+            1000
+        );
+        expect(d1.name).toBe('Orvar, the All-Form');
+        expect(lib.getSelectedDeckId()).toBe(d1.id);
+
+        // Edit existing deck
+        const updated = lib.saveDeck(
+            {
+                id: d1.id,
+                name: 'Orvar Clones',
+                rawDecklist: d1.rawDecklist,
+                commanders: d1.commanders,
+                library: d1.library,
+                coverArtUri: d1.coverArtUri,
+            },
+            2000
+        );
+        expect(updated.id).toBe(d1.id);
+        expect(lib.listDecks()).toHaveLength(1);
+        expect(lib.getDeck(d1.id)?.name).toBe('Orvar Clones');
+
+        // Duplicate deck -> selects copy
+        const copy = lib.duplicateDeck(d1.id, 3000)!;
+        expect(copy).not.toBeNull();
+        expect(copy.id).not.toBe(d1.id);
+        expect(copy.name).toBe('Orvar Clones (Copy)');
+        expect(lib.getSelectedDeckId()).toBe(copy.id);
+
+        // Reload from storage in a brand-new DeckLibrary instance
+        const reloaded = new DeckLibrary(storage);
+        expect(reloaded.listDecks().map((d) => d.name)).toEqual([
+            'Orvar Clones (Copy)',
+            'Orvar Clones',
+        ]);
+
+        // Delete selected copy -> falls back to remaining deck
+        reloaded.deleteDeck(copy.id);
+        expect(reloaded.getSelectedDeckId()).toBe(d1.id);
+    });
+
+    it('migrates legacy single-session key and tracks multiple rejoinable rooms via getLobbyOverview', async () => {
+        const storage = new MemoryStorage();
+        // Seed legacy key to verify migration
+        storage.setItem(
+            'vizzerdrix-game-info',
+            JSON.stringify({
+                roomName: 'legacy-expired-room',
+                displayName: 'Alice',
+                playerId: 'p-old',
+                sessionToken: 'tok-old',
+                timestamp: Date.now(),
+            })
+        );
+        expect(loadSavedSessions(storage)[0].roomName).toBe(
+            'legacy-expired-room'
+        );
+
+        const httpServer = createServer();
+        const io = new Server(httpServer);
+        const roomManager = new RoomManager(io);
+
+        const port = await new Promise<number>((resolve) => {
+            httpServer.listen(0, () => {
+                resolve((httpServer.address() as AddressInfo).port);
+            });
+        });
+
+        const connectStore = async () => {
+            const sock: TypedClientSocket = createIoClient(
+                `http://localhost:${port}`,
+                { forceNew: true, transports: ['websocket'] }
+            );
+            await new Promise<void>((resolve) =>
+                sock.on('connect', () => resolve())
+            );
+            const scryfall = new ScryfallClient({
+                storage,
+                fetchFn: (async () =>
+                    ({ ok: false, status: 404 }) as Response) as typeof fetch,
+                batchDelayMs: 0,
+            });
+            const store = new ClientStore({
+                socketClient: new SocketClient(sock),
+                scryfall,
+                storage,
+            });
+            return { sock, store };
+        };
+
+        // Join Room A with a saved deck, adjust life, then disconnect
+        const cA = await connectStore();
+        const savedDeck = cA.store.deckLibrary.saveDeck({
+            name: 'Vizzerdrix Control',
+            rawDecklist: '1 Vizzerdrix\n2 Island',
+            commanders: [{ name: 'Vizzerdrix', scryfallId: 'uuid-viz' }],
+            library: [
+                { name: 'Island', scryfallId: 'uuid-isl-1' },
+                { name: 'Island', scryfallId: 'uuid-isl-2' },
+            ],
+        });
+        await cA.store.joinGameWithSavedDeck({
+            roomName: 'pod-alpha',
+            displayName: 'Alice',
+            deck: savedDeck,
+        });
+        cA.store.dispatch({ type: 'ADJUST_LIFE', delta: -3 });
+        await new Promise((r) => setTimeout(r, 30));
+        cA.sock.disconnect();
+
+        // Join Room B on a second connection sharing browser storage, then disconnect
+        const cB = await connectStore();
+        await cB.store.joinGameWithSavedDeck({
+            roomName: 'pod-beta',
+            displayName: 'Alice',
+            deck: savedDeck,
+        });
+        await new Promise((r) => setTimeout(r, 20));
+        cB.sock.disconnect();
+        await new Promise((r) => setTimeout(r, 30));
+
+        // Open Home Page on a fresh connection -> private rooms stay hidden from `overview.rooms`,
+        // while the player's own active games still appear in `overview.rejoinable`!
+        const cLobby = await connectStore();
+        const overview = await cLobby.store.fetchLobbyOverview();
+
+        expect(overview.rooms).toEqual([]);
+        expect(overview.rejoinable.map((r) => r.roomName)).toEqual([
+            'pod-beta',
+            'pod-alpha',
+        ]);
+
+        const alphaSummary = overview.rejoinable.find(
+            (r) => r.roomName === 'pod-alpha'
+        )!;
+        expect(alphaSummary.life).toBe(37);
+        expect(alphaSummary.commanders[0].name).toBe('Vizzerdrix');
+
+        // Stale legacy-expired-room was automatically pruned from localStorage
+        expect(
+            cLobby.store
+                .getSavedSessions()
+                .some((s) => s.roomName === 'legacy-expired-room')
+        ).toBe(false);
+
+        // 1-click rejoin pod-alpha directly by roomName + playerId, then toggle room public via Menu action
+        const rejoined = await cLobby.store.rejoinGame({
+            roomName: 'pod-alpha',
+            playerId: alphaSummary.playerId,
+        });
+        expect(rejoined.game.players[rejoined.playerId].life).toBe(37);
+        expect(rejoined.game.isPublic).toBe(false);
+
+        cLobby.store.dispatch({ type: 'SET_ROOM_PUBLIC', isPublic: true });
+        await new Promise((r) => setTimeout(r, 30));
+        expect(cLobby.store.getGame()?.isPublic).toBe(true);
+
+        // Expire pod-beta on server -> next fetchLobbyOverview lists pod-alpha publicly & prunes pod-beta
+        const betaRoom = roomManager.rooms.get('pod-beta')!;
+        roomManager.runPeriodicSweep(
+            betaRoom.allDisconnectedSince! + EMPTY_ROOM_EXPIRY_MS + 10
+        );
+        saveSessionInfo(storage, {
+            roomName: 'pod-beta',
+            displayName: 'Alice',
+            playerId: 'gone',
+            sessionToken: 'gone',
+        });
+        const afterSweep = await cLobby.store.fetchLobbyOverview();
+        expect(afterSweep.rooms.map((r) => r.roomName)).toEqual(['pod-alpha']);
+        expect(
+            cLobby.store
+                .getSavedSessions()
+                .some((s) => s.roomName === 'pod-beta')
+        ).toBe(false);
+
+        cLobby.sock.disconnect();
         await new Promise<void>((resolve) => io.close(() => resolve()));
     });
 });

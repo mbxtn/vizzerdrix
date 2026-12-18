@@ -416,6 +416,29 @@ export class ScryfallClient {
         );
     }
 
+    /**
+     * Returns Scryfall's landscape `art_crop` illustration URL for deck banners/headers,
+     * falling back to the normal card image if art_crop is unavailable.
+     */
+    getArtCropUri(card: {
+        name: string;
+        scryfallId?: string;
+    }): string | null {
+        const data = this.resolveCard(card);
+        if (!data) return null;
+
+        if ('image_uris' in data && data.image_uris?.art_crop) {
+            return data.image_uris.art_crop;
+        }
+        if (this.isMultiFaced(data)) {
+            const f0 = data.card_faces[0];
+            if ('image_uris' in f0 && f0.image_uris?.art_crop) {
+                return f0.image_uris.art_crop;
+            }
+        }
+        return this.getDirectCardImageUri(card, 'normal');
+    }
+
     getRelatedParts(card: {
         name: string;
         scryfallId?: string;

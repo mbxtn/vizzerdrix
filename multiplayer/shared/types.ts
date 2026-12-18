@@ -108,6 +108,7 @@ export type LogMeta =
     | { type: 'turn_order'; playerNames: string[] }
     | { type: 'turn_change'; activePlayerName: string; round: number }
     | { type: 'player_event'; subtype: 'joined' | 'rejoined' | 'disconnected' | 'skipped' | 'left' }
+    | { type: 'room_visibility'; isPublic: boolean }
     | { type: 'chat' };
 
 export interface LogEntry {
@@ -123,6 +124,7 @@ export interface LogEntry {
 
 export interface GameState {
     roomName: string;
+    isPublic: boolean;
     stateVersion: number;
     players: Record<PlayerId, PlayerState>;
     ackSeq: Record<PlayerId, number>;
@@ -131,4 +133,43 @@ export interface GameState {
     turnOrderSet: boolean;
     round: number;
     log: LogEntry[];
+}
+
+export interface LobbyPlayerSummary {
+    id: PlayerId;
+    name: string;
+    color: string;
+    life: number;
+    isConnected: boolean;
+    commanders: DeckCardSpec[];
+}
+
+export interface LobbyRoomSummary {
+    roomName: string;
+    players: LobbyPlayerSummary[];
+    turnOrderSet: boolean;
+    round: number;
+    activePlayerName: string | null;
+}
+
+export interface RejoinCandidateCheck {
+    roomName: string;
+    playerId?: PlayerId;
+    sessionToken?: string;
+    displayName?: string;
+}
+
+export interface RejoinableSessionSummary {
+    roomName: string;
+    playerId: PlayerId;
+    displayName: string;
+    life: number;
+    isConnectedElsewhere: boolean;
+    commanders: DeckCardSpec[];
+    room: LobbyRoomSummary;
+}
+
+export interface LobbyOverview {
+    rooms: LobbyRoomSummary[];
+    rejoinable: RejoinableSessionSummary[];
 }

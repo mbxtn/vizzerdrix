@@ -2,8 +2,10 @@ import type {
     CardId,
     DeckCardSpec,
     GameState,
+    LobbyOverview,
     PlayerId,
     Point,
+    RejoinCandidateCheck,
     TokenKind,
     Zone,
 } from './types';
@@ -83,6 +85,10 @@ export type GameAction =
           type: 'RESET_PLAYER';
       }
     | {
+          type: 'SET_ROOM_PUBLIC';
+          isPublic: boolean;
+      }
+    | {
           type: 'SEND_CHAT';
           message: string;
       };
@@ -132,6 +138,7 @@ export interface SelectionBroadcast {
 export interface ServerToClientEvents {
     stateUpdate: (game: GameState) => void;
     selectionUpdate: (payload: SelectionBroadcast) => void;
+    lobbyChanged: () => void;
 }
 
 export interface ClientToServerEvents {
@@ -146,6 +153,10 @@ export interface ClientToServerEvents {
     canRejoin: (
         req: RejoinGameRequest,
         onResult: (canRejoin: boolean) => void
+    ) => void;
+    getLobbyOverview: (
+        candidates: RejoinCandidateCheck[],
+        onResult: (overview: LobbyOverview) => void
     ) => void;
     dispatchAction: (
         envelope: DispatchActionEnvelope,

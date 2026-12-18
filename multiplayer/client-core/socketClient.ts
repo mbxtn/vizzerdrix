@@ -11,7 +11,11 @@ import type {
     ServerToClientEvents,
     StatusOr,
 } from '@shared/protocol';
-import type { GameState } from '@shared/types';
+import type {
+    GameState,
+    LobbyOverview,
+    RejoinCandidateCheck,
+} from '@shared/types';
 
 export type TypedClientSocket = Socket<
     ServerToClientEvents,
@@ -59,6 +63,28 @@ export class SocketClient {
         });
     }
 
+    getLobbyOverview(
+        candidates: RejoinCandidateCheck[]
+    ): Promise<LobbyOverview> {
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    reject(new Error('Lobby overview request timed out'));
+                }
+            }, 4000);
+
+            this.socket.emit('getLobbyOverview', candidates, (overview) => {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(overview);
+                }
+            });
+        });
+    }
+
     dispatchAction(
         envelope: DispatchActionEnvelope
     ): Promise<DispatchActionAck | void> {
@@ -87,6 +113,11 @@ export class SocketClient {
     onSelectionUpdate(fn: (payload: SelectionBroadcast) => void): () => void {
         this.socket.on('selectionUpdate', fn);
         return () => this.socket.off('selectionUpdate', fn);
+    }
+
+    onLobbyChanged(fn: () => void): () => void {
+        this.socket.on('lobbyChanged', fn);
+        return () => this.socket.off('lobbyChanged', fn);
     }
 
     onConnect(fn: () => void): () => void {

@@ -10,6 +10,8 @@ export class OptionsModal {
     private optionsBtn: HTMLElement | null;
     private modal: HTMLElement | null;
     private closeBtn: HTMLElement | null;
+    private publicRoomToggleBtn: HTMLElement | null;
+    private publicRoomStatusEl: HTMLElement | null;
     private pickTurnOrderBtn: HTMLElement | null;
     private createPlaceholderBtn: HTMLElement | null;
     private resetBtn: HTMLElement | null;
@@ -29,6 +31,10 @@ export class OptionsModal {
         this.optionsBtn = document.getElementById('options-btn');
         this.modal = document.getElementById('options-modal');
         this.closeBtn = document.getElementById('close-options-btn');
+        this.publicRoomToggleBtn = document.getElementById(
+            'public-room-toggle-btn'
+        );
+        this.publicRoomStatusEl = document.getElementById('public-room-status');
         this.pickTurnOrderBtn = document.getElementById('pick-turn-order-btn');
         this.createPlaceholderBtn = document.getElementById(
             'create-placeholder-btn'
@@ -40,6 +46,21 @@ export class OptionsModal {
         this.closeBtn?.addEventListener('click', () => this.hide());
         this.modal?.addEventListener('click', (e) => {
             if (e.target === this.modal) this.hide();
+        });
+
+        this.publicRoomToggleBtn?.addEventListener('click', () => {
+            const game = this.store.getGame();
+            if (!game) return;
+            const nextPublic = !game.isPublic;
+            this.store.dispatch({
+                type: 'SET_ROOM_PUBLIC',
+                isPublic: nextPublic,
+            });
+            this.syncRoomVisibilityPill();
+        });
+
+        this.store.subscribe(() => {
+            this.syncRoomVisibilityPill();
         });
 
         this.pickTurnOrderBtn?.addEventListener('click', () => {
@@ -84,10 +105,32 @@ export class OptionsModal {
     }
 
     show(): void {
+        this.syncRoomVisibilityPill();
         this.modal?.classList.remove('hidden');
     }
 
     hide(): void {
         this.modal?.classList.add('hidden');
+    }
+
+    private syncRoomVisibilityPill(): void {
+        const isPublic = Boolean(this.store.getGame()?.isPublic);
+        if (this.publicRoomStatusEl) {
+            this.publicRoomStatusEl.textContent = isPublic ? 'On' : 'Off';
+            this.publicRoomStatusEl.classList.toggle('bg-green-600', isPublic);
+            this.publicRoomStatusEl.classList.toggle('bg-red-600', !isPublic);
+        }
+        if (this.publicRoomToggleBtn) {
+            this.publicRoomToggleBtn.classList.toggle('bg-gray-700', isPublic);
+            this.publicRoomToggleBtn.classList.toggle(
+                'hover:bg-gray-600',
+                isPublic
+            );
+            this.publicRoomToggleBtn.classList.toggle('bg-gray-600', !isPublic);
+            this.publicRoomToggleBtn.classList.toggle(
+                'hover:bg-gray-700',
+                !isPublic
+            );
+        }
     }
 }

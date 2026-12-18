@@ -23,7 +23,14 @@ import {
     applyGameAction,
     createEmptyGame,
 } from '@shared/reducer';
-import type { GameState, PlayerId } from '@shared/types';
+import type {
+    GameState,
+    LobbyOverview,
+    LobbyRoomSummary,
+    PlayerId,
+    RejoinableSessionSummary,
+    RejoinCandidateCheck,
+} from '@shared/types';
 
 export const DISCONNECT_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
 export const EMPTY_ROOM_EXPIRY_MS = 15 * 60 * 1000; // 15 minutes for solo refresh/rejoin
@@ -75,6 +82,11 @@ export class RoomManager {
 
         socket.on('canRejoin', (req, onResult) => {
             onResult(this.canRejoin(req));
+        });
+
+        socket.on('getLobbyOverview', (candidates, onResult) => {
+            const safeCandidates = Array.isArray(candidates) ? candidates : [];
+            onResult(this.getLobbyOverview(safeCandidates, socket.id));
         });
 
         socket.on('dispatchAction', (envelope, onResult) => {
@@ -152,6 +164,7 @@ export class RoomManager {
         socket.join(roomName);
 
         this.emitState(roomName);
+        this.emitLobbyChanged();
 
         return {
             status: 'success',
@@ -269,6 +282,7 @@ export class RoomManager {
         socket.join(roomName);
 
         this.emitState(roomName);
+        this.emitLobbyChanged();
 
         return {
             status: 'success',
@@ -311,6 +325,14 @@ export class RoomManager {
             });
         } else {
             this.emitState(roomName);
+            if (
+                envelope.action.type === 'SET_ROOM_PUBLIC' ||
+                envelope.action.type === 'PICK_TURN_ORDER' ||
+                envelope.action.type === 'END_TURN' ||
+                envelope.action.type === 'ADJUST_LIFE'
+            ) {
+                this.emitLobbyChanged();
+            }
         }
 
         return {
@@ -393,6 +415,7 @@ export class RoomManager {
         } else {
             this.emitState(roomName);
         }
+        this.emitLobbyChanged();
     }
 
     /**
@@ -402,11 +425,13 @@ export class RoomManager {
      * 3. Deletes rooms where everyone has been disconnected longer than EMPTY_ROOM_EXPIRY_MS
      */
     runPeriodicSweep(now = Date.now()): void {
+        let lobbyDirty = false;
         for (const [roomName, room] of this.rooms.entries()) {
             // Check empty/all-disconnected room expiry
             const players = Object.values(room.game.players);
             if (players.length === 0) {
                 this.rooms.delete(roomName);
+                lobbyDirty = true;
                 continue;
             }
 
@@ -417,6 +442,7 @@ export class RoomManager {
                 now - room.allDisconnectedSince > EMPTY_ROOM_EXPIRY_MS
             ) {
                 this.rooms.delete(roomName);
+                lobbyDirty = true;
                 continue;
             }
 
@@ -459,9 +485,13 @@ export class RoomManager {
                     if (advanced.changed) {
                         room.game = advanced.state;
                         this.emitState(roomName);
+                        lobbyDirty = true;
                     }
                 }
             }
+        }
+        if (lobbyDirty) {
+            this.emitLobbyChanged();
         }
     }
 
@@ -500,6 +530,7 @@ export class RoomManager {
 
         if (Object.keys(state.players).length === 0) {
             this.rooms.delete(roomName);
+            this.emitLobbyChanged();
             return;
         }
 
@@ -523,6 +554,97 @@ export class RoomManager {
         } else {
             this.emitState(roomName);
         }
+        this.emitLobbyChanged();
+    }
+
+    getLobbyOverview(
+        candidates: RejoinCandidateCheck[],
+        callerSocketId?: string
+    ): LobbyOverview {
+        const roomSummaries = new Map<string, LobbyRoomSummary>();
+
+        for (const [roomName, room] of this.rooms.entries()) {
+            const players = Object.values(room.game.players).sort(
+                (a, b) => a.seatIndex - b.seatIndex
+            );
+            if (players.length === 0) continue;
+
+            const activePlayerId =
+                room.game.turnOrderSet && room.game.turnOrder.length > 0
+                    ? room.game.turnOrder[room.game.currentTurnIndex]
+                    : null;
+
+            roomSummaries.set(roomName, {
+                roomName,
+                players: players.map((p) => ({
+                    id: p.id,
+                    name: p.name,
+                    color: p.color,
+                    life: p.life,
+                    isConnected: p.isConnected,
+                    commanders: p.initialDeck.commanders,
+                })),
+                turnOrderSet: room.game.turnOrderSet,
+                round: room.game.round,
+                activePlayerName: activePlayerId
+                    ? room.game.players[activePlayerId]?.name ?? null
+                    : null,
+            });
+        }
+
+        const rejoinable: RejoinableSessionSummary[] = [];
+        const seenKeys = new Set<string>();
+
+        for (const candidate of candidates) {
+            const roomName = candidate.roomName?.trim();
+            if (!roomName) continue;
+            const room = this.rooms.get(roomName);
+            const summary = roomSummaries.get(roomName);
+            if (!room || !summary) continue;
+
+            const matchedPlayerId = this.findRejoinCandidate(room, candidate);
+            if (!matchedPlayerId) continue;
+
+            const dedupeKey = `${roomName}:${matchedPlayerId}`;
+            if (seenKeys.has(dedupeKey)) continue;
+            seenKeys.add(dedupeKey);
+
+            const player = room.game.players[matchedPlayerId];
+            if (!player) continue;
+
+            const session = room.sessions.get(matchedPlayerId);
+            const isConnectedElsewhere = Boolean(
+                player.isConnected &&
+                    session?.socketId &&
+                    session.socketId !== callerSocketId
+            );
+
+            rejoinable.push({
+                roomName,
+                playerId: matchedPlayerId,
+                displayName: player.name,
+                life: player.life,
+                isConnectedElsewhere,
+                commanders: player.initialDeck.commanders,
+                room: summary,
+            });
+        }
+
+        const publicRooms: LobbyRoomSummary[] = [];
+        for (const [roomName, summary] of roomSummaries.entries()) {
+            if (this.rooms.get(roomName)?.game.isPublic) {
+                publicRooms.push(summary);
+            }
+        }
+
+        return {
+            rooms: publicRooms,
+            rejoinable,
+        };
+    }
+
+    emitLobbyChanged(): void {
+        this.io.emit('lobbyChanged');
     }
 
     emitState(roomName: string): void {

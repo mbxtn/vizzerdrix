@@ -58,6 +58,7 @@ export function createEmptyZones(): Record<Zone, CardId[]> {
 export function createEmptyGame(roomName: string): GameState {
     return {
         roomName,
+        isPublic: false,
         stateVersion: 0,
         players: {},
         ackSeq: {},
@@ -756,6 +757,24 @@ export function applyGameAction(
                         now,
                         kind: 'action',
                         meta: { type: 'reset' },
+                        player,
+                    })
+                );
+            }
+            break;
+        }
+
+        case 'SET_ROOM_PUBLIC': {
+            const nextPublic = Boolean(action.isPublic);
+            if (Boolean(state.isPublic) === nextPublic) return prevState;
+            state.isPublic = nextPublic;
+            if (recordLog) {
+                state.log = appendAndCoalesceLog(
+                    state.log,
+                    createLogEntry({
+                        now,
+                        kind: 'system',
+                        meta: { type: 'room_visibility', isPublic: nextPublic },
                         player,
                     })
                 );
