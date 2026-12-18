@@ -193,6 +193,10 @@ export class SettingsManager {
             spacingSlider.addEventListener('input', () => {
                 const val = parseFloat(spacingSlider.value);
                 if (!Number.isNaN(val)) {
+                    // Manually dragging the spacing slider switches off dynamic Auto-fit so user input wins
+                    if (this.settings.isAutoFitEnabled) {
+                        this.set('isAutoFitEnabled', false);
+                    }
                     this.set('currentCardSpacing', val);
                 }
             });

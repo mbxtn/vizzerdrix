@@ -247,9 +247,7 @@ function bootstrapVizzerdrix(): void {
         preloader,
         showMessage,
         onEnteredGame: () => {
-            if (settings.get('isAutoFitEnabled')) {
-                requestAnimationFrame(() => handView.autoFitSevenCards(false));
-            }
+            requestAnimationFrame(() => handView.applySpacingLayout());
         },
     });
 
@@ -327,18 +325,13 @@ function bootstrapVizzerdrix(): void {
             case 'currentCardWidth':
                 handView.applyCardWidthCss();
                 battlefieldView.syncGridVisuals();
-                if (settings.get('isAutoFitEnabled')) {
-                    handView.autoFitSevenCards(false);
-                }
                 scheduleRender();
                 break;
             case 'currentCardSpacing':
                 handView.applySpacingLayout();
                 break;
             case 'isAutoFitEnabled':
-                if (value) {
-                    handView.autoFitSevenCards(true);
-                }
+                handView.applySpacingLayout();
                 break;
             case 'isSnapToGridEnabled':
                 battlefieldView.syncGridVisuals();
@@ -358,11 +351,7 @@ function bootstrapVizzerdrix(): void {
                 gameLogPanel.syncOpenState();
                 gameLogPanel.render();
                 setTimeout(() => {
-                    if (settings.get('isAutoFitEnabled')) {
-                        handView.autoFitSevenCards(false);
-                    } else {
-                        handView.applySpacingLayout();
-                    }
+                    handView.applySpacingLayout();
                 }, 220);
                 break;
         }

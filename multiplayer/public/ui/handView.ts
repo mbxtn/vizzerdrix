@@ -8,6 +8,11 @@ import {
 } from './cardRenderer';
 import type { SettingsManager } from './modals/settingsManager';
 
+/** 1 negative spacing unit equals 12px (0.75rem at 16px root) of card overlap. */
+const PX_PER_NEGATIVE_SPACING_UNIT = 12;
+/** Minimum visible horizontal sliver (in px) per overlapped card when holding huge hands. */
+const MIN_VISIBLE_SLIVER_PX = 10;
+
 export class HandView {
     private readonly store: ClientStore;
     private readonly cardRenderer: CardRenderer;
@@ -30,6 +35,8 @@ export class HandView {
     private readonly lifeTotalEl: HTMLElement | null;
     private readonly incLifeBtn: HTMLElement | null;
     private readonly decLifeBtn: HTMLElement | null;
+    private readonly fitSevenBtn: HTMLElement | null;
+    private readonly spacingSliderEl: HTMLInputElement | null;
 
     constructor(params: {
         store: ClientStore;
@@ -61,6 +68,10 @@ export class HandView {
         this.lifeTotalEl = document.getElementById('life-total');
         this.incLifeBtn = document.getElementById('increase-life-btn');
         this.decLifeBtn = document.getElementById('decrease-life-btn');
+        this.fitSevenBtn = document.getElementById('fit-seven-cards-btn');
+        this.spacingSliderEl = document.getElementById(
+            'card-spacing-slider'
+        ) as HTMLInputElement | null;
 
         this.bindEvents();
         this.applyCardWidthCss();
@@ -68,49 +79,152 @@ export class HandView {
 
     applyCardWidthCss(): void {
         const width = this.settings.get('currentCardWidth');
-        document.documentElement.style.setProperty('--card-width', `${width}px`);
+        document.documentElement.style.setProperty(
+            '--card-width',
+            `${width}px`
+        );
         this.handZoneEl?.style.setProperty('--hand-card-width', `${width}px`);
+
+        // Ensure slider range can reach full overlap even when cards are zoomed very large
+        if (this.spacingSliderEl) {
+            const maxOverlapPx = Math.max(0, width - MIN_VISIBLE_SLIVER_PX);
+            const minUnit = Math.min(
+                -15,
+                -Math.ceil(maxOverlapPx / PX_PER_NEGATIVE_SPACING_UNIT)
+            );
+            this.spacingSliderEl.min = String(minUnit);
+        }
     }
 
+    private getUsableHandWidthPx(): number {
+        const handZone = this.handZoneEl;
+        if (!handZone) return 0;
+        const rect = handZone.getBoundingClientRect();
+        if (rect.width <= 0) return 0;
+
+        const styles = window.getComputedStyle(handZone);
+        const usable =
+            rect.width -
+            (parseFloat(styles.paddingLeft) || 0) -
+            (parseFloat(styles.paddingRight) || 0) -
+            (parseFloat(styles.borderLeftWidth) || 0) -
+            (parseFloat(styles.borderRightWidth) || 0);
+        return Math.max(0, usable);
+    }
+
+    /**
+     * Computes exact spacing value (<= 0) so `cardCount` cards fit inside `#hand-zone`
+     * with zero horizontal overflow/scrolling.
+     */
+    computeSpacingToFitCount(cardCount: number): number {
+        const usableWidth = this.getUsableHandWidthPx();
+        if (usableWidth <= 0 || cardCount <= 1) {
+            return 0;
+        }
+
+        // Leave a 4px safety buffer so subpixel rounding or borders never trigger a scrollbar
+        const targetWidth = Math.max(40, usableWidth - 4);
+        const cardWidth = this.settings.get('currentCardWidth');
+        const unoverlappedWidth = cardCount * cardWidth;
+
+        if (unoverlappedWidth <= targetWidth) {
+            return 0;
+        }
+
+        const maxAllowedOverlapPx = Math.max(
+            0,
+            cardWidth - MIN_VISIBLE_SLIVER_PX
+        );
+        const neededOverlapPerGapPx = Math.min(
+            maxAllowedOverlapPx,
+            (unoverlappedWidth - targetWidth) / (cardCount - 1)
+        );
+
+        // Floor negative spacing to 2 decimal places so overlap is at least neededOverlapPerGapPx
+        const rawSpacing = -(
+            neededOverlapPerGapPx / PX_PER_NEGATIVE_SPACING_UNIT
+        );
+        return Math.floor(rawSpacing * 100) / 100;
+    }
+
+    /**
+     * One-shot button action: sets manual spacing so 7 cards fit cleanly in the hand zone.
+     */
+    fitSevenCardsPreset(notify = false): void {
+        if (this.settings.get('isAutoFitEnabled')) {
+            this.settings.set('isAutoFitEnabled', false);
+        }
+        const targetSpacing = this.computeSpacingToFitCount(7);
+        this.settings.set('currentCardSpacing', targetSpacing);
+        this.applySpacingLayout();
+
+        if (notify) {
+            const msg =
+                targetSpacing === 0
+                    ? 'Hand spacing set to fit 7 cards without overlap'
+                    : `Hand spacing set to fit 7 cards (overlap: ${Math.abs(targetSpacing).toFixed(1)})`;
+            this.showMessage(msg);
+        }
+    }
+
+    /**
+     * Applies spacing to all cards currently in `#hand-zone`.
+     * When `Auto-fit Cards` is enabled, dynamically computes overlap for the current hand size
+     * so the entire hand is always visible without horizontal scrolling!
+     */
     applySpacingLayout(): void {
         const handZone = this.handZoneEl;
         if (!handZone) return;
 
-        const spacing = this.settings.get('currentCardSpacing');
+        const cards = handZone.querySelectorAll<HTMLElement>('.card');
+        const isAutoFit = this.settings.get('isAutoFitEnabled');
         const cardWidth = this.settings.get('currentCardWidth');
+        const usableWidth = this.getUsableHandWidthPx();
 
-        let sevenCardWidth: number;
-        if (spacing >= 0) {
-            sevenCardWidth = 7 * cardWidth + 6 * spacing * 4;
-        } else {
-            const overlapPerGap = Math.abs(spacing) * 0.75 * 16;
-            sevenCardWidth = 7 * cardWidth - 6 * overlapPerGap;
+        let spacing = this.settings.get('currentCardSpacing');
+        if (isAutoFit && usableWidth > 0) {
+            spacing = this.computeSpacingToFitCount(cards.length);
+            // Sync slider thumb visually to reflect live auto-fitted spacing
+            if (this.spacingSliderEl) {
+                this.spacingSliderEl.value = String(spacing);
+            }
         }
+
+        // Prevent overflow if manual negative spacing exceeds cardWidth - sliver
+        const maxOverlapPx = Math.max(0, cardWidth - MIN_VISIBLE_SLIVER_PX);
+        const overlapPerGapPx =
+            spacing < 0
+                ? Math.min(
+                      maxOverlapPx,
+                      Math.abs(spacing) * PX_PER_NEGATIVE_SPACING_UNIT
+                  )
+                : 0;
+
+        const sevenCardWidth =
+            spacing >= 0
+                ? 7 * cardWidth + 6 * spacing * 4
+                : 7 * cardWidth - 6 * overlapPerGapPx;
 
         document.documentElement.style.setProperty(
             '--seven-card-width',
-            `${sevenCardWidth + 12}px`
+            `${Math.round(sevenCardWidth + 12)}px`
         );
 
-        const rect = handZone.getBoundingClientRect();
-        if (rect.width > 0) {
-            const styles = window.getComputedStyle(handZone);
-            const usable =
-                rect.width -
-                (parseFloat(styles.paddingLeft) || 0) -
-                (parseFloat(styles.paddingRight) || 0) -
-                (parseFloat(styles.borderLeftWidth) || 0) -
-                (parseFloat(styles.borderRightWidth) || 0);
+        if (usableWidth > 0) {
             const guide = document.getElementById('hand-limit-guide');
             if (guide) {
                 guide.style.visibility =
-                    Math.abs(sevenCardWidth - usable) < 10
+                    Math.abs(sevenCardWidth - usableWidth) < 10 ||
+                    sevenCardWidth > usableWidth
                         ? 'hidden'
                         : 'visible';
             }
         }
 
-        const cards = handZone.querySelectorAll<HTMLElement>('.card');
+        // Suppress accidental 1px horizontal scrollbar while Auto-fit is actively fitting all cards
+        handZone.style.overflowX =
+            isAutoFit && overlapPerGapPx < maxOverlapPx ? 'hidden' : 'auto';
+
         if (spacing >= 0) {
             handZone.style.gap = `${spacing * 0.25}rem`;
             cards.forEach((c) => {
@@ -121,49 +235,9 @@ export class HandView {
             handZone.style.gap = '0';
             cards.forEach((c, idx) => {
                 c.style.marginLeft =
-                    idx > 0 ? `-${Math.abs(spacing) * 0.75}rem` : '';
+                    idx > 0 ? `-${overlapPerGapPx.toFixed(2)}px` : '';
                 c.style.zIndex = String(idx + 1);
             });
-        }
-    }
-
-    autoFitSevenCards(notify = false): void {
-        const handZone = this.handZoneEl;
-        if (!handZone) return;
-
-        const rect = handZone.getBoundingClientRect();
-        if (rect.width <= 0) return;
-
-        const styles = window.getComputedStyle(handZone);
-        const usableWidth =
-            rect.width -
-            (parseFloat(styles.paddingLeft) || 0) -
-            (parseFloat(styles.paddingRight) || 0) -
-            (parseFloat(styles.borderLeftWidth) || 0) -
-            (parseFloat(styles.borderRightWidth) || 0);
-
-        const cardWidth = this.settings.get('currentCardWidth');
-        const unoverlapped = 7 * cardWidth;
-
-        let targetSpacing = 0;
-        if (unoverlapped > usableWidth) {
-            const neededOverlapPerGap = (unoverlapped - usableWidth) / 6;
-            const rawSpacing = -(neededOverlapPerGap / (0.75 * 16));
-            targetSpacing = Math.max(
-                -15,
-                Math.min(0, Math.round(rawSpacing * 2) / 2)
-            );
-        }
-
-        this.settings.set('currentCardSpacing', targetSpacing);
-        this.applySpacingLayout();
-
-        if (notify) {
-            const msg =
-                targetSpacing === 0
-                    ? 'Hand spacing set to fit 7 cards without overlap'
-                    : `Hand spacing adjusted to fit 7 cards (overlap: ${Math.abs(targetSpacing).toFixed(1)})`;
-            this.showMessage(msg);
         }
     }
 
@@ -177,7 +251,6 @@ export class HandView {
         const me = game.players[myId];
         if (!me) return;
 
-        // Life display always reflects OUR life total; hand count badge reflects viewed player
         if (this.lifeTotalEl) {
             this.lifeTotalEl.textContent = String(me.life);
         }
@@ -252,6 +325,9 @@ export class HandView {
         this.decLifeBtn?.addEventListener('click', () => {
             this.store.dispatch({ type: 'ADJUST_LIFE', delta: -1 });
         });
+        this.fitSevenBtn?.addEventListener('click', () => {
+            this.fitSevenCardsPreset(false);
+        });
 
         const handZone = this.handZoneEl;
         if (handZone) {
@@ -296,17 +372,13 @@ export class HandView {
             });
         }
 
-        // Window resize listener for Auto-Fit 7 Cards
+        // Window resize listener updates Auto-Fit or 7-card guideline
         let resizeTimer: ReturnType<typeof setTimeout> | null = null;
         window.addEventListener('resize', () => {
             if (resizeTimer) clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => {
-                if (this.settings.get('isAutoFitEnabled')) {
-                    this.autoFitSevenCards(false);
-                } else {
-                    this.applySpacingLayout();
-                }
-            }, 200);
+                this.applySpacingLayout();
+            }, 150);
         });
     }
 }

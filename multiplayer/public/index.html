@@ -214,9 +214,12 @@
                             <button id="decrease-size-btn" class="px-1.5 py-0.5 bg-gray-600 hover:bg-gray-700 rounded text-xs font-medium flex items-center justify-center" title="Zoom Out">
                                 <img src="./icons/zoom_out.svg" alt="Zoom Out" class="w-4 h-4">
                             </button>
-                            <div id="card-spacing-slider-container" class="flex items-center gap-1 bg-gray-700 px-2 py-0.5 rounded border border-gray-600">
+                            <div id="card-spacing-slider-container" class="flex items-center gap-1.5 bg-gray-700 px-2 py-0.5 rounded border border-gray-600">
                                 <label for="card-spacing-slider" class="text-xs font-medium text-gray-300">Spacing:</label>
-                                <input type="range" id="card-spacing-slider" min="-15" max="0" value="0" step="0.5" class="w-16 h-1 bg-gray-600 rounded appearance-none cursor-pointer" title="Adjust card spacing (negative values overlap cards)">
+                                <input type="range" id="card-spacing-slider" min="-15" max="0" value="0" step="0.1" class="w-16 h-1 bg-gray-600 rounded appearance-none cursor-pointer" title="Adjust card spacing (negative values overlap cards)">
+                                <button id="fit-seven-cards-btn" type="button" class="px-1.5 py-0.5 bg-gray-600 hover:bg-gray-500 text-gray-100 rounded text-[11px] font-semibold leading-none transition-colors" title="Set spacing so 7 cards fit in the hand zone">
+                                    Fit 7
+                                </button>
                             </div>
                             <div id="magnify-size-slider-container" class="hidden flex items-center gap-1 bg-gray-700 px-2 py-0.5 rounded border border-gray-600">
                                 <label for="magnify-size-slider" class="text-xs font-medium text-gray-300">Preview:</label>
@@ -252,7 +255,7 @@
                 <span>Hand Spacing Slider</span>
                 <span id="spacing-slider-status" class="px-2 py-1 rounded-full text-xs font-semibold">On</span>
             </button>
-            <button id="auto-fit-seven-cards-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="Automatically adjust hand spacing so 7 cards fill the hand zone.">
+            <button id="auto-fit-seven-cards-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="Automatically adjust hand spacing as cards enter or leave your hand so your entire hand stays visible without scrolling.">
                 <span>Auto-fit Cards</span>
                 <span id="auto-fit-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
             </button>
