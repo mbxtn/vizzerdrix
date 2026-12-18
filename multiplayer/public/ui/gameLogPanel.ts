@@ -6,6 +6,7 @@ export class GameLogPanel {
     private readonly store: ClientStore;
     private readonly settings: SettingsManager;
 
+    private readonly toggleWrapperEl: HTMLElement | null;
     private readonly toggleBtn: HTMLElement | null;
     private readonly unreadBadgeEl: HTMLElement | null;
     private readonly panelEl: HTMLElement | null;
@@ -21,6 +22,9 @@ export class GameLogPanel {
         this.store = store;
         this.settings = settings;
 
+        this.toggleWrapperEl = document.getElementById(
+            'game-log-toggle-wrapper'
+        );
         this.toggleBtn = document.getElementById('game-log-toggle-btn');
         this.unreadBadgeEl = document.getElementById('game-log-unread-badge');
         this.panelEl = document.getElementById('game-log-panel');
@@ -61,8 +65,16 @@ export class GameLogPanel {
     syncOpenState(): void {
         const isOpen = this.settings.get('isGameLogOpen');
         if (this.panelEl) {
-            this.panelEl.classList.toggle('-translate-x-full', !isOpen);
-            this.panelEl.classList.toggle('translate-x-0', isOpen);
+            this.panelEl.style.width = isOpen ? '20rem' : '0px';
+            this.panelEl.style.maxWidth = isOpen ? '42vw' : '0px';
+            this.panelEl.style.minWidth = '0px';
+            this.panelEl.style.borderRightWidth = isOpen ? '1px' : '0px';
+            this.panelEl.style.opacity = isOpen ? '1' : '0';
+            this.panelEl.style.pointerEvents = isOpen ? 'auto' : 'none';
+        }
+        if (this.toggleWrapperEl) {
+            this.toggleWrapperEl.style.display = isOpen ? 'none' : '';
+            this.toggleWrapperEl.classList.toggle('hidden', isOpen);
         }
         if (isOpen && this.unreadBadgeEl) {
             this.unreadBadgeEl.classList.add('hidden');

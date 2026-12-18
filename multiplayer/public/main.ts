@@ -357,6 +357,13 @@ function bootstrapVizzerdrix(): void {
             case 'isGameLogOpen':
                 gameLogPanel.syncOpenState();
                 gameLogPanel.render();
+                setTimeout(() => {
+                    if (settings.get('isAutoFitEnabled')) {
+                        handView.autoFitSevenCards(false);
+                    } else {
+                        handView.applySpacingLayout();
+                    }
+                }, 220);
                 break;
         }
     });

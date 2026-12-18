@@ -217,7 +217,11 @@ export class ZonePileView {
         // Count badge overlay
         if (this.countEl) {
             const showNumber =
-                this.config.zone === 'library' || cards.length > 0;
+                this.config.zone === 'library'
+                    ? true
+                    : this.config.zone === 'command'
+                      ? cards.length > 1
+                      : cards.length > 0;
             this.countEl.textContent = showNumber ? String(cards.length) : '';
             this.countEl.className =
                 'relative z-20 pointer-events-none px-1.5 py-0.5 rounded bg-gray-900/75 text-xs font-bold text-gray-100';
