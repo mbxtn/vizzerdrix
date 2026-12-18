@@ -218,16 +218,18 @@ export class HandView {
                 },
                 onDragStart: (e, c) => {
                     if (!e.dataTransfer) return;
-                    const selected = me.selectedCardIds;
+                    const liveMe = this.store.getMyPlayer();
+                    const selected = liveMe?.selectedCardIds ?? [];
                     const dragIds =
                         selected.length > 1 && selected.includes(c.id)
                             ? selected.filter(
-                                  (id) => me.cards[id]?.zone === 'hand'
+                                  (id) => liveMe?.cards[id]?.zone === 'hand'
                               )
                             : [c.id];
                     const payload: DragPayload = {
                         cardIds: dragIds.length > 0 ? dragIds : [c.id],
                         sourceZone: 'hand',
+                        leadCardId: c.id,
                     };
                     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(payload));
                     e.dataTransfer.setData('text/plain', c.id);

@@ -462,7 +462,7 @@ export function applyGameAction(
             const flippedNames: string[] = [];
             for (const cardId of action.cardIds) {
                 const card = player.cards[cardId];
-                if (!card || card.isToken) continue;
+                if (!card || card.zone === 'library') continue;
                 card.flipped = !card.flipped;
                 flippedNames.push(card.displayName || card.name);
             }

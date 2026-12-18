@@ -8,6 +8,7 @@ export class MagnifyPreview {
     private readonly resizer: ImageResizer;
     private readonly settings: SettingsManager;
     private previewEl: HTMLElement | null = null;
+    private activeCardId: string | null = null;
 
     constructor(
         scryfall: ScryfallClient,
@@ -19,9 +20,14 @@ export class MagnifyPreview {
         this.settings = settings;
     }
 
+    isShowingCard(cardId: string): boolean {
+        return this.previewEl !== null && this.activeCardId === cardId;
+    }
+
     show(card: CardState, showBack: boolean): void {
         this.hide();
         if (!this.settings.get('isMagnifyEnabled')) return;
+        this.activeCardId = card.id;
 
         const playZoneContainer = document.getElementById(
             'play-zones-container'
@@ -115,6 +121,7 @@ export class MagnifyPreview {
     }
 
     hide(): void {
+        this.activeCardId = null;
         if (this.previewEl) {
             this.previewEl.remove();
             this.previewEl = null;

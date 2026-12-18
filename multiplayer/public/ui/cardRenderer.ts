@@ -12,6 +12,7 @@ import type { SettingsManager } from './modals/settingsManager';
 export interface DragPayload {
     cardIds: string[];
     sourceZone: Zone;
+    leadCardId?: string;
 }
 
 export const DRAG_MIME = 'application/json';
@@ -57,7 +58,11 @@ export class CardRenderer {
         card: CardState,
         options: CardRenderOptions
     ): HTMLElement {
-        const showBack = Boolean(options.showBack);
+        // Double-faced cards flip to their Scryfall back face (card_faces[1]);
+        // single-faced cards flip face-down to the standard Magic cardback!
+        const hasDfcBack = this.store.scryfall.hasBackFace(card);
+        const showBack =
+            Boolean(options.showBack) || (card.flipped && !hasDfcBack);
         const cardWidth = this.settings.get('currentCardWidth');
 
         const cardEl = document.createElement('div');
@@ -65,11 +70,19 @@ export class CardRenderer {
         cardEl.dataset.id = card.id;
         cardEl.dataset.name = card.name;
         cardEl.dataset.location = options.location;
+        if (options.isGhost) {
+            cardEl.dataset.ghost = 'true';
+        }
         cardEl.dataset.faceShown = showBack
             ? 'back'
             : card.flipped
               ? 'dfc-back'
               : 'front';
+
+        // If this card is currently magnified on hover and just flipped, refresh preview face immediately
+        if (this.magnifier.isShowingCard(card.id)) {
+            this.magnifier.show(card, showBack);
+        }
 
         if (options.isSelected) {
             cardEl.classList.add('selected-card');

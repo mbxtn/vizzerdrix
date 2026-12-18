@@ -33,9 +33,12 @@ export class BattlefieldView {
     private readonly container: HTMLElement | null;
 
     // Marquee selection state
+    private isMouseDownForMarquee = false;
     private isMarqueeSelecting = false;
     private marqueeStartX = 0;
     private marqueeStartY = 0;
+    private marqueeMatchedIds: string[] = [];
+    private lastLiveSelectionSyncAt = 0;
     private selectionBoxEl: HTMLElement | null = null;
     public justFinishedMarquee = false;
 
@@ -161,19 +164,42 @@ export class BattlefieldView {
     dropCardsOnBattlefield(
         cardIds: CardId[],
         clientX: number,
-        clientY: number
+        clientY: number,
+        leadCardId?: CardId
     ): void {
         if (!this.store.isViewingOwnZones()) return;
         const base = this.screenPointToBattlefieldUnits(clientX, clientY);
-        const cascadeStep = GRID_STEP_UNITS;
+        const snapEnabled = this.settings.get('isSnapToGridEnabled');
+        const me = this.store.getMyPlayer();
         const coords: Record<CardId, Point> = {};
 
-        cardIds.forEach((id, idx) => {
-            coords[id] = {
-                x: Number((base.x + idx * cascadeStep).toFixed(4)),
-                y: Number((base.y + idx * cascadeStep).toFixed(4)),
-            };
-        });
+        const leadCard = leadCardId ? me?.cards[leadCardId] : undefined;
+        const allFromBattlefield =
+            Boolean(leadCard && leadCard.zone === 'battlefield') &&
+            cardIds.every((id) => me?.cards[id]?.zone === 'battlefield');
+
+        if (allFromBattlefield && leadCard) {
+            const dx = base.x - leadCard.x;
+            const dy = base.y - leadCard.y;
+            for (const id of cardIds) {
+                const c = me!.cards[id]!;
+                coords[id] = snapPointUnits(
+                    {
+                        x: Math.max(0, c.x + dx),
+                        y: Math.max(0, c.y + dy),
+                    },
+                    snapEnabled
+                );
+            }
+        } else {
+            const cascadeStep = GRID_STEP_UNITS;
+            cardIds.forEach((id, idx) => {
+                coords[id] = {
+                    x: Number((base.x + idx * cascadeStep).toFixed(4)),
+                    y: Number((base.y + idx * cascadeStep).toFixed(4)),
+                };
+            });
+        }
 
         this.store.dispatch({
             type: 'MOVE_CARDS',
@@ -184,6 +210,9 @@ export class BattlefieldView {
     }
 
     render(): void {
+        // Never wipe the battlefield DOM while the user is actively dragging a marquee box
+        if (this.isMarqueeSelecting) return;
+
         const container = this.container;
         const game = this.store.getGame();
         const myId = this.store.getMyPlayerId();
@@ -249,18 +278,19 @@ export class BattlefieldView {
                 },
                 onDragStart: (e, c) => {
                     if (!e.dataTransfer) return;
-                    const selected = game.players[myId]?.selectedCardIds ?? [];
+                    const liveMe = this.store.getMyPlayer();
+                    const selected = liveMe?.selectedCardIds ?? [];
                     const dragIds =
                         selected.length > 1 && selected.includes(c.id)
                             ? selected.filter(
                                   (id) =>
-                                      game.players[myId]?.cards[id]?.zone ===
-                                      'battlefield'
+                                      liveMe?.cards[id]?.zone === 'battlefield'
                               )
                             : [c.id];
                     const payload: DragPayload = {
                         cardIds: dragIds.length > 0 ? dragIds : [c.id],
                         sourceZone: 'battlefield',
+                        leadCardId: c.id,
                     };
                     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(payload));
                     e.dataTransfer.setData('text/plain', c.id);
@@ -330,7 +360,7 @@ export class BattlefieldView {
         }
 
         if (isOwn) {
-            this.attachDropAndMarqueeListeners(zoneEl);
+            this.attachDropListeners(zoneEl);
         }
 
         container.appendChild(zoneEl);
@@ -382,7 +412,7 @@ export class BattlefieldView {
         }
     }
 
-    private attachDropAndMarqueeListeners(zoneEl: HTMLElement): void {
+    private attachDropListeners(zoneEl: HTMLElement): void {
         zoneEl.addEventListener('dragover', (e) => {
             if (!this.store.isViewingOwnZones()) return;
             e.preventDefault();
@@ -405,7 +435,8 @@ export class BattlefieldView {
                         this.dropCardsOnBattlefield(
                             payload.cardIds,
                             e.clientX,
-                            e.clientY
+                            e.clientY,
+                            payload.leadCardId
                         );
                     }
                     return;
@@ -418,28 +449,52 @@ export class BattlefieldView {
                 this.dropCardsOnBattlefield([cardId], e.clientX, e.clientY);
             }
         });
+    }
 
-        // Mouse marquee start
-        zoneEl.addEventListener('mousedown', (e) => {
-            if (e.button !== 0 || e.target !== zoneEl) return;
-            this.beginMarquee(zoneEl, e.clientX, e.clientY);
+    private bindGlobalMarqueeHandlers(): void {
+        const container = this.container;
+        if (!container) return;
+
+        // Mouse marquee start anywhere on empty battlefield container (not on a card)
+        container.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            const target = e.target as HTMLElement | null;
+            if (!target || target.closest('.card')) return;
+
+            // Ignore clicks on container scrollbars
+            const cRect = container.getBoundingClientRect();
+            if (
+                e.clientX > cRect.left + container.clientWidth ||
+                e.clientY > cRect.top + container.clientHeight
+            ) {
+                return;
+            }
+
+            e.preventDefault();
+            this.isMouseDownForMarquee = true;
+            this.marqueeStartX = e.clientX;
+            this.marqueeStartY = e.clientY;
+            this.marqueeMatchedIds = [];
         });
 
-        // Touch long-press marquee start (400ms)
+        // Touch long-press (400ms) marquee start on empty battlefield
         let longTapTimer: ReturnType<typeof setTimeout> | null = null;
-        zoneEl.addEventListener(
+        container.addEventListener(
             'touchstart',
             (e) => {
-                if (e.touches.length !== 1 || e.target !== zoneEl) return;
+                if (e.touches.length !== 1) return;
+                const target = e.target as HTMLElement | null;
+                if (!target || target.closest('.card')) return;
                 const tx = e.touches[0].clientX;
                 const ty = e.touches[0].clientY;
                 longTapTimer = setTimeout(() => {
-                    this.beginMarquee(zoneEl, tx, ty);
+                    this.startActiveMarquee(tx, ty);
                 }, 400);
             },
             { passive: true }
         );
-        zoneEl.addEventListener(
+
+        container.addEventListener(
             'touchmove',
             (e) => {
                 if (this.isMarqueeSelecting && e.touches.length === 1) {
@@ -455,46 +510,64 @@ export class BattlefieldView {
             },
             { passive: false }
         );
-        zoneEl.addEventListener('touchend', () => {
+
+        container.addEventListener('touchend', () => {
             if (longTapTimer) {
                 clearTimeout(longTapTimer);
                 longTapTimer = null;
             }
-            this.finishMarquee();
+            if (this.isMarqueeSelecting) {
+                this.finishMarquee();
+            }
         });
-    }
 
-    private bindGlobalMarqueeHandlers(): void {
         document.addEventListener('mousemove', (e) => {
-            if (!this.isMarqueeSelecting) return;
-            this.updateMarquee(e.clientX, e.clientY);
+            if (this.isMouseDownForMarquee && !this.isMarqueeSelecting) {
+                const dist = Math.hypot(
+                    e.clientX - this.marqueeStartX,
+                    e.clientY - this.marqueeStartY
+                );
+                if (dist >= 4) {
+                    this.startActiveMarquee(
+                        this.marqueeStartX,
+                        this.marqueeStartY
+                    );
+                }
+            }
+            if (this.isMarqueeSelecting) {
+                this.updateMarquee(e.clientX, e.clientY);
+            }
         });
 
         document.addEventListener('mouseup', () => {
-            if (!this.isMarqueeSelecting) return;
-            this.finishMarquee();
+            this.isMouseDownForMarquee = false;
+            if (this.isMarqueeSelecting) {
+                this.finishMarquee();
+            }
         });
     }
 
-    private beginMarquee(
-        zoneEl: HTMLElement,
-        clientX: number,
-        clientY: number
-    ): void {
+    private startActiveMarquee(startX: number, startY: number): void {
         this.isMarqueeSelecting = true;
-        this.marqueeStartX = clientX;
-        this.marqueeStartY = clientY;
+        this.marqueeStartX = startX;
+        this.marqueeStartY = startY;
+        this.marqueeMatchedIds = [];
 
-        this.store.dispatch({ type: 'SET_SELECTION', cardIds: [] });
+        // Clear existing visual selection classes immediately without wiping DOM
+        this.container
+            ?.querySelectorAll<HTMLElement>('.card.selected-card')
+            .forEach((el) => el.classList.remove('selected-card'));
 
         const box = document.createElement('div');
         box.className = 'selection-box';
         box.style.position = 'fixed';
-        box.style.left = `${clientX}px`;
-        box.style.top = `${clientY}px`;
+        box.style.left = `${startX}px`;
+        box.style.top = `${startY}px`;
         box.style.width = '0px';
         box.style.height = '0px';
-        zoneEl.appendChild(box);
+        box.style.zIndex = '99999';
+        // Append to document.body so fixed viewport coords are 100% accurate and immune to container re-renders
+        document.body.appendChild(box);
         this.selectionBoxEl = box;
     }
 
@@ -515,40 +588,63 @@ export class BattlefieldView {
         if (!zoneEl) return;
 
         const matchedIds: string[] = [];
-        zoneEl.querySelectorAll<HTMLElement>('.card').forEach((cardEl) => {
-            const cRect = cardEl.getBoundingClientRect();
-            const intersects =
-                selRect.left < cRect.right &&
-                selRect.right > cRect.left &&
-                selRect.top < cRect.bottom &&
-                selRect.bottom > cRect.top;
-            cardEl.classList.toggle('selected-card', intersects);
-            if (intersects && cardEl.dataset.id) {
-                matchedIds.push(cardEl.dataset.id);
-            }
-        });
-
-        const current = this.store.getMyPlayer()?.selectedCardIds ?? [];
-        if (current.join(',') !== matchedIds.join(',')) {
-            this.store.dispatch({
-                type: 'SET_SELECTION',
-                cardIds: matchedIds,
+        zoneEl
+            .querySelectorAll<HTMLElement>('.card:not([data-ghost="true"])')
+            .forEach((cardEl) => {
+                const cRect = cardEl.getBoundingClientRect();
+                const intersects =
+                    selRect.left < cRect.right &&
+                    selRect.right > cRect.left &&
+                    selRect.top < cRect.bottom &&
+                    selRect.bottom > cRect.top;
+                cardEl.classList.toggle('selected-card', intersects);
+                if (intersects && cardEl.dataset.id) {
+                    matchedIds.push(cardEl.dataset.id);
+                }
             });
+
+        this.marqueeMatchedIds = matchedIds;
+
+        // Throttle live multiplayer selection broadcasts during drag (render() is paused while isMarqueeSelecting)
+        const now = Date.now();
+        if (now - this.lastLiveSelectionSyncAt >= 80) {
+            const current = this.store.getMyPlayer()?.selectedCardIds ?? [];
+            if (current.join(',') !== matchedIds.join(',')) {
+                this.lastLiveSelectionSyncAt = now;
+                this.store.dispatch({
+                    type: 'SET_SELECTION',
+                    cardIds: matchedIds,
+                });
+            }
         }
     }
 
     private finishMarquee(): void {
         if (!this.isMarqueeSelecting) return;
         this.isMarqueeSelecting = false;
+        this.isMouseDownForMarquee = false;
+
         if (this.selectionBoxEl) {
             this.selectionBoxEl.remove();
             this.selectionBoxEl = null;
         }
-        if ((this.store.getMyPlayer()?.selectedCardIds.length ?? 0) > 0) {
-            this.justFinishedMarquee = true;
-            setTimeout(() => {
-                this.justFinishedMarquee = false;
-            }, 100);
+
+        const finalIds = [...this.marqueeMatchedIds];
+        this.marqueeMatchedIds = [];
+
+        // Block the browser's synthetic trailing click event from clearing the new selection
+        this.justFinishedMarquee = true;
+        setTimeout(() => {
+            this.justFinishedMarquee = false;
+        }, 160);
+
+        const current = this.store.getMyPlayer()?.selectedCardIds ?? [];
+        if (current.join(',') !== finalIds.join(',')) {
+            this.store.dispatch({
+                type: 'SET_SELECTION',
+                cardIds: finalIds,
+            });
         }
+        this.render();
     }
 }

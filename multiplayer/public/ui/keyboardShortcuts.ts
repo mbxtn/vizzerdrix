@@ -94,14 +94,10 @@ export class KeyboardShortcuts {
         }
 
         if (e.code === 'KeyF' && targets.length > 0) {
-            const flippable = targets.filter(
-                (c) => !c.isToken && this.store.scryfall.hasBackFace(c)
-            );
-            if (flippable.length === 0) return;
             e.preventDefault();
             this.store.dispatch({
                 type: 'FLIP_CARDS',
-                cardIds: flippable.map((c) => c.id),
+                cardIds: targets.map((c) => c.id),
             });
             return;
         }

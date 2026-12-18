@@ -204,4 +204,50 @@ describe('shared reducer', () => {
         expect(alice.zones.command).toEqual([cmdId]);
         expect(alice.zones.library).toHaveLength(3);
     });
+
+    it('flips both regular cards and battlefield tokens, while preventing flips inside library', () => {
+        let game = setupTwoPlayerGame();
+        const libCardId = game.players.p1.zones.library[0];
+        const cmdId = game.players.p1.zones.command[0];
+
+        // Library cards do not flip
+        game = applyGameAction(game, 'p1', {
+            type: 'FLIP_CARDS',
+            cardIds: [libCardId],
+        });
+        expect(game.players.p1.cards[libCardId].flipped).toBe(false);
+
+        // Regular card & token copy on battlefield both toggle flipped cleanly
+        game = applyGameAction(game, 'p1', {
+            type: 'MOVE_CARDS',
+            cardIds: [cmdId],
+            toZone: 'battlefield',
+        });
+        game = applyGameAction(game, 'p1', {
+            type: 'SPAWN_CARDS',
+            specs: [
+                {
+                    id: 'tok-copy',
+                    name: 'Glasspool Mimic',
+                    tokenKind: 'copy',
+                    x: 1,
+                    y: 1,
+                },
+            ],
+        });
+
+        game = applyGameAction(game, 'p1', {
+            type: 'FLIP_CARDS',
+            cardIds: [cmdId, 'tok-copy'],
+        });
+        expect(game.players.p1.cards[cmdId].flipped).toBe(true);
+        expect(game.players.p1.cards['tok-copy'].flipped).toBe(true);
+
+        game = applyGameAction(game, 'p1', {
+            type: 'FLIP_CARDS',
+            cardIds: [cmdId, 'tok-copy'],
+        });
+        expect(game.players.p1.cards[cmdId].flipped).toBe(false);
+        expect(game.players.p1.cards['tok-copy'].flipped).toBe(false);
+    });
 });

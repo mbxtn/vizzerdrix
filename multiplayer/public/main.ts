@@ -54,6 +54,7 @@ function bootstrapVizzerdrix(): void {
         e: MouseEvent | TouchEvent,
         card: CardState
     ) => {
+        if (battlefieldView?.justFinishedMarquee) return;
         contextMenu.hideAll();
         const me = store.getMyPlayer();
         if (!me) return;

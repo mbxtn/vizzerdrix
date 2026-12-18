@@ -180,24 +180,12 @@ export class ContextMenuController {
             this.tokenSpawner.cloneOwnedCards(ownedCards);
         });
 
-        const hasFlippable = ownedCards.some(
-            (c) => !c.isToken && this.store.scryfall.hasBackFace(c)
-        );
-        if (hasFlippable) {
-            this.appendMenuItem(menu, 'Flip Card(s)', () => {
-                const flippableIds = ownedCards
-                    .filter(
-                        (c) => !c.isToken && this.store.scryfall.hasBackFace(c)
-                    )
-                    .map((c) => c.id);
-                if (flippableIds.length > 0) {
-                    this.store.dispatch({
-                        type: 'FLIP_CARDS',
-                        cardIds: flippableIds,
-                    });
-                }
+        this.appendMenuItem(menu, 'Flip Card(s)', () => {
+            this.store.dispatch({
+                type: 'FLIP_CARDS',
+                cardIds,
             });
-        }
+        });
 
         this.appendMenuItem(menu, 'Add Counter', () => {
             this.store.dispatch({
