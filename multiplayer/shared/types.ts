@@ -1,0 +1,134 @@
+export type PlayerId = string;
+export type CardId = string;
+
+export const ZONES = [
+    'battlefield',
+    'command',
+    'exile',
+    'graveyard',
+    'hand',
+    'library',
+] as const;
+
+export type Zone = (typeof ZONES)[number];
+
+export const ZONE_LABELS: Record<Zone, string> = {
+    battlefield: 'Battlefield',
+    command: 'Command Zone',
+    exile: 'Exile',
+    graveyard: 'Graveyard',
+    hand: 'Hand',
+    library: 'Library',
+};
+
+export type TokenKind = 'placeholder' | 'copy' | 'related';
+
+/**
+ * Coordinates on the battlefield are stored in normalized card-width units
+ * (1.0 = width of one standard Magic card; height = CARD_ASPECT_RATIO).
+ * This keeps positions consistent across 2D zoom levels, mobile screens, and future 3D/XR tables.
+ */
+export interface Point {
+    x: number;
+    y: number;
+}
+
+export const CARD_ASPECT_RATIO = 107 / 80;
+export const DEFAULT_STARTING_LIFE = 40;
+
+export const PLAYER_COLORS = [
+    '#ef4444', // red
+    '#3b82f6', // blue
+    '#10b981', // green
+    '#f59e0b', // amber
+    '#8b5cf6', // purple
+    '#f97316', // orange
+    '#06b6d4', // cyan
+    '#ec4899', // pink
+    '#84cc16', // lime
+    '#6366f1', // indigo
+] as const;
+
+export interface DeckCardSpec {
+    name: string;
+    scryfallId?: string;
+}
+
+export interface DeckDefinition {
+    commanders: DeckCardSpec[];
+    library: DeckCardSpec[];
+}
+
+export interface CardState {
+    id: CardId;
+    name: string;
+    displayName: string;
+    scryfallId: string;
+    zone: Zone;
+    isCommander: boolean;
+    isToken: boolean;
+    tokenKind?: TokenKind;
+    x: number;
+    y: number;
+    tapped: boolean;
+    flipped: boolean;
+    counters: number;
+    fromHandCascade?: boolean;
+}
+
+export interface PlayerState {
+    id: PlayerId;
+    name: string;
+    color: string;
+    seatIndex: number;
+    life: number;
+    isConnected: boolean;
+    disconnectedAt: number | null;
+    cards: Record<CardId, CardState>;
+    /** Ordered card IDs per zone. For stack zones (library, graveyard, exile, command), index 0 is bottom and last index is top. */
+    zones: Record<Zone, CardId[]>;
+    selectedCardIds: CardId[];
+    initialDeck: DeckDefinition;
+}
+
+export type LogKind = 'system' | 'action' | 'turn' | 'chat';
+
+export type LogMeta =
+    | { type: 'draw'; count: number }
+    | { type: 'move_hidden_to_library'; position: 'top' | 'bottom'; count: number }
+    | { type: 'move_cards'; fromZone: Zone; toZone: Zone; position?: 'top' | 'bottom'; cardNames: string[] }
+    | { type: 'tap_cards'; tapped: boolean; cardNames: string[] }
+    | { type: 'flip_cards'; cardNames: string[] }
+    | { type: 'counters_delta'; cardId: CardId; cardName: string; delta: number; finalCounters: number }
+    | { type: 'counters_set'; cardNames: string[]; value: number }
+    | { type: 'shuffle'; zone: Zone }
+    | { type: 'spawn'; tokenKind: TokenKind; cardName: string; count: number }
+    | { type: 'life'; startLife: number; endLife: number; delta: number }
+    | { type: 'reset' }
+    | { type: 'turn_order'; playerNames: string[] }
+    | { type: 'turn_change'; activePlayerName: string; round: number }
+    | { type: 'player_event'; subtype: 'joined' | 'rejoined' | 'disconnected' | 'skipped' | 'left' }
+    | { type: 'chat' };
+
+export interface LogEntry {
+    id: string;
+    timestamp: number;
+    playerId?: PlayerId;
+    playerName?: string;
+    playerColor?: string;
+    kind: LogKind;
+    text: string;
+    meta: LogMeta;
+}
+
+export interface GameState {
+    roomName: string;
+    stateVersion: number;
+    players: Record<PlayerId, PlayerState>;
+    ackSeq: Record<PlayerId, number>;
+    turnOrder: PlayerId[];
+    currentTurnIndex: number;
+    turnOrderSet: boolean;
+    round: number;
+    log: LogEntry[];
+}

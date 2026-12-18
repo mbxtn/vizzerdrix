@@ -12,16 +12,15 @@
     <link rel="stylesheet" href="tailwind.css">
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="cardZoneStyles.css">
-<script>
-// Set --vh custom property for mobile viewport height
-function setVh() {
-    let vh = window.innerHeight * 0.01;
-    document.documentElement.style.setProperty('--vh', `${vh}px`);
-}
-document.addEventListener('DOMContentLoaded', setVh);
-window.addEventListener('resize', setVh);
-window.addEventListener('orientationchange', setVh);
-</script>
+    <script>
+        function setVh() {
+            let vh = window.innerHeight * 0.01;
+            document.documentElement.style.setProperty('--vh', `${vh}px`);
+        }
+        document.addEventListener('DOMContentLoaded', setVh);
+        window.addEventListener('resize', setVh);
+        window.addEventListener('orientationchange', setVh);
+    </script>
 </head>
 <body class="bg-gray-900 text-gray-200">
     <!-- Join Room UI -->
@@ -45,28 +44,27 @@ window.addEventListener('orientationchange', setVh);
         </div>
     </div>
 
-    <!-- Commander Selection Modal (outside game UI so it can show during join process) -->
+    <!-- Commander Selection Modal -->
     <div id="commander-selection-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-start justify-center p-4 z-50 overflow-y-auto">
         <div class="bg-gray-800 p-6 rounded-lg shadow-2xl max-w-2xl w-full my-8 flex-shrink-0">
             <h3 class="text-xl font-semibold mb-4 text-center">Select Your Commanders</h3>
-            <p class="text-sm text-gray-300 mb-4 text-center">No commanders were automatically detected. Please select which cards should be your commanders:</p>
-            
-            <div id="commander-selection-list" class="max-h-80 overflow-y-auto mb-4 border border-gray-600 rounded-lg p-4 bg-gray-700">
-                <!-- Card selection list will be populated here -->
-            </div>
-            
+            <p class="text-sm text-gray-300 mb-4 text-center">Select which card(s) start in your Command Zone, or skip for non-Commander formats:</p>
+
+            <div id="commander-selection-list" class="max-h-80 overflow-y-auto mb-4 border border-gray-600 rounded-lg p-4 bg-gray-700"></div>
+
             <div class="text-sm text-gray-400 mb-4 text-center">
                 <span id="selected-commanders-count">0</span> commander(s) selected
             </div>
-            
+
             <div class="flex gap-3">
-                <button id="cancel-commander-selection-btn" class="flex-1 px-4 py-2 bg-gray-600 hover:bg-gray-700 rounded-md transition-colors">Cancel</button>
-                <button id="confirm-commander-selection-btn" class="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-md transition-colors">Join Game</button>
+                <button id="cancel-commander-selection-btn" class="px-4 py-2 bg-gray-600 hover:bg-gray-700 rounded-md transition-colors">Cancel</button>
+                <button id="skip-commander-selection-btn" class="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-md transition-colors text-sm">Skip (No Commander)</button>
+                <button id="confirm-commander-selection-btn" class="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-md transition-colors font-semibold">Join Game</button>
             </div>
         </div>
     </div>
 
-    <!-- Loading Progress Modal (outside game UI so it can show during join process) -->
+    <!-- Loading Progress Modal -->
     <div id="loading-modal" class="hidden fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center p-4 z-50">
         <div class="bg-gray-800 p-6 rounded-lg shadow-2xl max-w-sm w-full text-center">
             <h3 class="text-xl font-semibold mb-4">Loading Card Images</h3>
@@ -78,18 +76,38 @@ window.addEventListener('orientationchange', setVh);
                 <p id="loading-current-card" class="text-xs text-gray-400 mt-1"></p>
             </div>
             <div class="text-xs text-gray-400">
-                <p>Loading card images from Scryfall...</p>
-                <p>This may take a moment for large decklists.</p>
+                <p>Loading card metadata &amp; art from Scryfall...</p>
             </div>
         </div>
     </div>
 
     <!-- Full Game UI (hidden until joined) -->
-    <div id="game-ui" style="display:none;" class="h-full">
-        <!-- This is the content from cardgame.html's body -->
-        <div class="absolute top-2 right-2 z-50">
-            <button id="options-btn" class="px-3 py-1.5 bg-gray-600 hover:bg-gray-700 rounded shadow-md transition-colors text-xs font-medium">Menu</button>
-            <div id="options-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 overflow-y-auto">
+    <div id="game-ui" style="display:none;" class="h-full relative">
+        <!-- Top-Left Game Log Toggle Button -->
+        <div class="absolute top-4 left-4 z-40">
+            <button id="game-log-toggle-btn" class="px-3 py-1.5 bg-gray-700/90 hover:bg-gray-600 border border-gray-600 rounded shadow-md transition-colors text-xs font-medium flex items-center gap-1.5">
+                <span>Log &amp; Chat</span>
+                <span id="game-log-unread-badge" class="hidden px-1.5 py-0.2 bg-blue-600 text-white rounded-full text-[10px] font-bold">0</span>
+            </button>
+        </div>
+
+        <!-- Slide-out Left Game Log & Chat Drawer -->
+        <aside id="game-log-panel" class="fixed top-0 left-0 h-full w-80 max-w-[85vw] bg-gray-800/95 backdrop-blur border-r border-gray-600 z-50 flex flex-col shadow-2xl transform -translate-x-full transition-transform duration-200">
+            <div class="px-4 py-3 border-b border-gray-600 flex items-center justify-between">
+                <h3 class="text-sm font-semibold text-white uppercase tracking-wide">Game Log &amp; Chat</h3>
+                <button id="close-game-log-btn" class="text-gray-400 hover:text-white text-xl font-bold w-7 h-7 flex items-center justify-center rounded hover:bg-gray-700" title="Close Log">&times;</button>
+            </div>
+            <div id="game-log-entries" class="flex-1 overflow-y-auto p-3 flex flex-col gap-1"></div>
+            <form id="game-log-chat-form" class="p-2.5 border-t border-gray-600 flex gap-2 bg-gray-900/60">
+                <input id="game-log-chat-input" type="text" maxlength="500" placeholder="Send a message..." class="flex-1 px-2.5 py-1.5 text-xs rounded bg-gray-700 border border-gray-600 text-gray-100 focus:outline-none focus:border-blue-500" />
+                <button type="submit" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded transition-colors">Send</button>
+            </form>
+        </aside>
+
+        <!-- Top-Right Options Menu -->
+        <div class="absolute top-4 right-4 z-40">
+            <button id="options-btn" class="px-3 py-1.5 bg-gray-700/90 hover:bg-gray-600 border border-gray-600 rounded shadow-md transition-colors text-xs font-medium">Menu</button>
+            <div id="options-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 overflow-y-auto z-50">
                 <div class="bg-gray-800 p-6 rounded-lg shadow-2xl max-w-sm w-full text-center max-h-full overflow-y-auto my-auto">
                     <h3 class="text-xl font-semibold mb-4">Game Options</h3>
                     <ul class="space-y-2 mb-4">
@@ -106,7 +124,7 @@ window.addEventListener('orientationchange', setVh);
                             </button>
                         </li>
                         <li>
-                            <button id="enhanced-image-quality-toggle-btn" class="w-full px-4 py-2 rounded-md transition-colors font-medium flex items-center justify-between" title="When enabled, uses higher quality images for better clarity on certain browser/OS combinations">
+                            <button id="enhanced-image-quality-toggle-btn" class="w-full px-4 py-2 rounded-md transition-colors font-medium flex items-center justify-between" title="When enabled, uses Pica canvas downscaling for crisp small-card clarity">
                                 <span>Custom Downscaler</span>
                                 <span id="enhanced-image-quality-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
                             </button>
@@ -114,31 +132,29 @@ window.addEventListener('orientationchange', setVh);
                         <li><button id="pick-turn-order-btn" class="w-full px-4 py-2 bg-purple-600 hover:bg-purple-700 rounded-md transition-colors">Pick Random Turn Order</button></li>
                         <li><button id="create-placeholder-btn" class="w-full px-4 py-2 bg-orange-600 hover:bg-orange-700 rounded-md transition-colors">Create Placeholder Card</button></li>
                         <li><button id="reset-btn-modal" class="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-md transition-colors">Reset Game</button></li>
-                        <li><button class="w-full px-4 py-2 bg-red-600 hover:bg-red-700 rounded-md transition-colors">End Game</button></li>
+                        <li><button id="end-game-btn" class="w-full px-4 py-2 bg-red-600 hover:bg-red-700 rounded-md transition-colors">End Game</button></li>
                     </ul>
-                    <div class="text-left text-sm text-gray-300 mb-4 border-t border-gray-600 pt-4">
+                    <div class="text-left text-sm text-gray-300 mb-4 border-t border-gray-600 pt-4 space-y-1">
                         <p class="font-semibold mb-2">Keyboard Shortcuts:</p>
                         <p><span class="font-mono bg-gray-700 px-1 rounded">Space</span> - Tap/Untap selected cards</p>
                         <p><span class="font-mono bg-gray-700 px-1 rounded">F</span> - Flip selected double-faced cards</p>
-                        <p><span class="font-mono bg-gray-700 px-1 rounded">X</span> - Create temporary copies of selected cards</p>
-                        <p><span class="text-purple-400">Ghost Mode:</span> See semi-transparent copies of your cards on other players' battlefields</p>
-                        <p><span class="text-orange-400">Reverse Ghost:</span> See semi-transparent copies of the active player's cards in your playzone</p>
-                        <p><span class="text-cyan-400">Snap to Grid:</span> Cards automatically align to a grid when moved in the play zone for cleaner positioning</p>
-                        <p><span class="text-green-400">Custom Downscaler:</span> Improves legibility on some browser/hardware combinations</p>
-
+                        <p><span class="font-mono bg-gray-700 px-1 rounded">X</span> - Clone own selected cards or copy opponent's</p>
+                        <p><span class="text-purple-400">Ghost Mode:</span> Overlay your cards on other players' battlefields</p>
+                        <p><span class="text-orange-400">Reverse Ghost:</span> Overlay the active player's cards on your battlefield</p>
+                        <p><span class="text-cyan-400">Snap to Grid:</span> Align cards cleanly on the battlefield grid</p>
                     </div>
                     <button id="close-options-btn" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 rounded-md shadow-md transition-colors">Close</button>
                 </div>
             </div>
         </div>
-        
+
         <!-- Placeholder Card Creation Modal -->
         <div id="placeholder-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
             <div class="bg-gray-800 p-6 rounded-lg shadow-2xl max-w-sm w-full text-center">
                 <h3 class="text-xl font-semibold mb-4">Create Placeholder Card</h3>
                 <div class="mb-4">
-                    <label for="placeholder-text-input" class="block text-sm font-medium text-gray-300 mb-2">Card Text:</label>
-                    <textarea id="placeholder-text-input" placeholder="Enter text to display on the card..." rows="3" class="w-full p-3 border border-gray-600 bg-gray-700 text-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500"></textarea>
+                    <label for="placeholder-text-input" class="block text-sm font-medium text-gray-300 mb-2">Card Name or Text:</label>
+                    <textarea id="placeholder-text-input" placeholder="Enter card name (loads Scryfall art if found) or custom token text..." rows="3" class="w-full p-3 border border-gray-600 bg-gray-700 text-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500"></textarea>
                 </div>
                 <div class="flex gap-3">
                     <button id="cancel-placeholder-btn" class="flex-1 px-4 py-2 bg-gray-600 hover:bg-gray-700 rounded-md transition-colors">Cancel</button>
@@ -146,19 +162,13 @@ window.addEventListener('orientationchange', setVh);
                 </div>
             </div>
         </div>
-        
 
-        
         <div class="flex flex-col h-full p-2">
-            <div id="play-zones-container" class="flex-grow bg-gray-800 rounded-lg p-3 transition-all duration-300 overflow-auto border border-gray-700 shadow-xl relative">
-                <!-- Player-specific play zones will be injected here -->
-            </div>
-            <div id="player-tabs-container" class="flex-shrink-0 flex justify-between items-center gap-2 py-1 bg-gray-800 rounded-b-lg border-t-2 border-gray-700">
-                <!-- Player tabs will be injected here -->
-                <div id="player-tabs" class="flex gap-2"></div>
-                <!-- Turn control -->
-                <div id="turn-control" class="flex items-center gap-2 text-sm">
-                    <button id="end-turn-btn" class="px-4 py-2 bg-green-600 hover:bg-green-700 rounded text-sm font-bold transition-colors" style="display: none;">
+            <div id="play-zones-container" class="flex-grow bg-gray-800 rounded-lg p-3 transition-all duration-300 overflow-auto border border-gray-700 shadow-xl relative"></div>
+            <div id="player-tabs-container" class="flex-shrink-0 flex justify-between items-center gap-2 py-1 px-2 bg-gray-800 rounded-b-lg border-t-2 border-gray-700">
+                <div id="player-tabs" class="flex gap-2 overflow-x-auto"></div>
+                <div id="turn-control" class="flex items-center gap-2 text-sm flex-shrink-0">
+                    <button id="end-turn-btn" class="px-4 py-1.5 bg-green-600 hover:bg-green-700 rounded text-sm font-bold transition-colors" style="display: none;">
                         End Turn
                     </button>
                     <div id="turn-indicator" class="text-yellow-300 text-sm font-semibold bg-gray-700 px-3 py-1 rounded" style="display: none;">
@@ -201,24 +211,20 @@ window.addEventListener('orientationchange', setVh);
                             <button id="decrease-size-btn" class="px-1.5 py-0.5 bg-gray-600 hover:bg-gray-700 rounded text-xs font-medium flex items-center justify-center" title="Zoom Out">
                                 <img src="./icons/zoom_out.svg" alt="Zoom Out" class="w-4 h-4">
                             </button>
-                            <!-- Card Spacing Slider -->
                             <div id="card-spacing-slider-container" class="flex items-center gap-1 bg-gray-700 px-2 py-0.5 rounded border border-gray-600">
                                 <label for="card-spacing-slider" class="text-xs font-medium text-gray-300">Spacing:</label>
-                                <input type="range" id="card-spacing-slider" min="-15" max="0" value="0" step="0.5" class="w-16 h-1 bg-gray-600 rounded appearance-none cursor-pointer" title="Adjust card spacing (negative values overlap cards, -15 is maximum overlap)">
+                                <input type="range" id="card-spacing-slider" min="-15" max="0" value="0" step="0.5" class="w-16 h-1 bg-gray-600 rounded appearance-none cursor-pointer" title="Adjust card spacing (negative values overlap cards)">
                             </div>
-                            <!-- Magnify Size Slider (only visible when magnify is enabled) -->
                             <div id="magnify-size-slider-container" class="hidden flex items-center gap-1 bg-gray-700 px-2 py-0.5 rounded border border-gray-600">
                                 <label for="magnify-size-slider" class="text-xs font-medium text-gray-300">Preview:</label>
                                 <input type="range" id="magnify-size-slider" min="240" max="480" value="320" step="20" class="w-16 h-1 bg-gray-600 rounded appearance-none cursor-pointer">
                             </div>
-                            <!-- Bottom Bar Settings Gear Icon -->
                             <button id="bottom-bar-settings-btn" class="px-1.5 py-0.5 bg-gray-600 hover:bg-gray-700 rounded text-xs font-medium flex items-center justify-center" title="Bottom Bar Settings">
-                                <span class="text-gray-300">⚙</span>
+                                <span class="text-gray-300">&#9881;</span>
                             </button>
                         </div>
                     </div>
                     <div id="hand-zone" class="flex flex-nowrap justify-start items-center p-3 min-h-[120px] bg-gray-700 rounded-lg transition-all duration-300 overflow-x-auto w-full relative">
-                        <!-- Simple hand size guideline -->
                         <div id="hand-limit-guide" class="hand-limit-guide"></div>
                     </div>
                 </div>
@@ -236,13 +242,6 @@ window.addEventListener('orientationchange', setVh);
                 </div>
             </div>
         </div>
-        
-        <div id="message-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4">
-            <div class="bg-gray-800 p-6 rounded-lg shadow-2xl max-w-sm w-full text-center">
-                <p id="message-text" class="text-lg font-medium mb-4"></p>
-                <button id="close-modal-btn" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 rounded-md shadow-md transition-colors">OK</button>
-            </div>
-        </div>
 
         <!-- Bottom Bar Context Menu -->
         <div id="bottom-bar-context-menu" class="hidden fixed bg-gray-800 border border-gray-600 rounded-lg shadow-xl z-50 py-1 min-w-48">
@@ -250,11 +249,11 @@ window.addEventListener('orientationchange', setVh);
                 <span>Hand Spacing Slider</span>
                 <span id="spacing-slider-status" class="px-2 py-1 rounded-full text-xs font-semibold">On</span>
             </button>
-            <button id="auto-fit-seven-cards-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="Automatically adjust hand spacing so 7 cards fill the hand zone. When enabled, spacing updates automatically when card size or window size changes.">
+            <button id="auto-fit-seven-cards-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="Automatically adjust hand spacing so 7 cards fill the hand zone.">
                 <span>Auto-fit Cards</span>
                 <span id="auto-fit-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
             </button>
-            <button id="snap-to-grid-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="When enabled, cards snap to a grid when moved in the play zone">
+            <button id="snap-to-grid-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="When enabled, cards snap to a grid when moved on the battlefield">
                 <span>Snap to Grid</span>
                 <span id="snap-to-grid-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
             </button>
@@ -262,26 +261,29 @@ window.addEventListener('orientationchange', setVh);
                 <span>Magnify on Hover</span>
                 <span id="magnify-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
             </button>
-            <button id="ghost-mode-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="When enabled, shows semi-transparent copies of your cards when viewing other players' battlefields">
+            <button id="ghost-mode-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="Shows semi-transparent copies of your cards when viewing other players' battlefields">
                 <span>Ghost Mode</span>
                 <span id="ghost-mode-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
             </button>
-            <button id="reverse-ghost-mode-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="When enabled, shows semi-transparent copies of the active player's cards in your playzone">
+            <button id="reverse-ghost-mode-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="Shows semi-transparent copies of the active player's cards on your battlefield">
                 <span>Reverse Ghost Mode</span>
                 <span id="reverse-ghost-mode-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
             </button>
-            <button id="tab-hover-preview-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="When enabled, hovering over a player tab will temporarily show their play zone">
+            <button id="tab-hover-preview-toggle-btn" class="w-full px-3 py-2 text-left text-sm hover:bg-gray-700 transition-colors flex items-center justify-between" title="Hovering over a player tab temporarily previews their battlefield">
                 <span>Tab Hover Preview</span>
                 <span id="tab-hover-preview-status" class="px-2 py-1 rounded-full text-xs font-semibold">Off</span>
             </button>
         </div>
     </div>
 
-    <div id="magnified-card-display" class="hidden fixed right-4 top-1/2 -translate-y-1/2 bg-gray-700 p-4 rounded-lg shadow-lg z-50">
-            <!-- Magnified card will be rendered here -->
+    <!-- Message Modal (outside #game-ui so it works on both Join screen and Game screen!) -->
+    <div id="message-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4">
+        <div class="bg-gray-800 p-6 rounded-lg shadow-2xl max-w-sm w-full text-center">
+            <p id="message-text" class="text-lg font-medium mb-4"></p>
+            <button id="close-modal-btn" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 rounded-md shadow-md transition-colors">OK</button>
         </div>
     </div>
 
-    <script type="module" src="client.ts"></script>
+    <script type="module" src="main.ts"></script>
 </body>
 </html>

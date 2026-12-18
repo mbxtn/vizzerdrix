@@ -1,0 +1,554 @@
+import type { ClientStore } from '@client-core/clientStore';
+import type { CardId, CardState, Point, Zone } from '@shared/types';
+import {
+    cardHeightPx,
+    getGridStepPx,
+    GRID_STEP_UNITS,
+    pxToUnits,
+    snapPointUnits,
+    unitsToPx,
+} from '../services/grid';
+import {
+    type CardRenderer,
+    DRAG_MIME,
+    type DragPayload,
+} from './cardRenderer';
+import type { SettingsManager } from './modals/settingsManager';
+
+export class BattlefieldView {
+    private readonly store: ClientStore;
+    private readonly cardRenderer: CardRenderer;
+    private readonly settings: SettingsManager;
+    private readonly onCardSelectionClick: (
+        e: MouseEvent | TouchEvent,
+        card: CardState
+    ) => void;
+    private readonly onTouchDropCard: (
+        cardId: string,
+        sourceZone: Zone,
+        clientX: number,
+        clientY: number
+    ) => void;
+
+    private readonly container: HTMLElement | null;
+
+    // Marquee selection state
+    private isMarqueeSelecting = false;
+    private marqueeStartX = 0;
+    private marqueeStartY = 0;
+    private selectionBoxEl: HTMLElement | null = null;
+    public justFinishedMarquee = false;
+
+    constructor(params: {
+        store: ClientStore;
+        cardRenderer: CardRenderer;
+        settings: SettingsManager;
+        onCardSelectionClick: (
+            e: MouseEvent | TouchEvent,
+            card: CardState
+        ) => void;
+        onTouchDropCard: (
+            cardId: string,
+            sourceZone: Zone,
+            clientX: number,
+            clientY: number
+        ) => void;
+    }) {
+        this.store = params.store;
+        this.cardRenderer = params.cardRenderer;
+        this.settings = params.settings;
+        this.onCardSelectionClick = params.onCardSelectionClick;
+        this.onTouchDropCard = params.onTouchDropCard;
+
+        this.container = document.getElementById('play-zones-container');
+        this.bindGlobalMarqueeHandlers();
+        this.syncGridVisuals();
+    }
+
+    syncGridVisuals(): void {
+        const cardWidth = this.settings.get('currentCardWidth');
+        const snapEnabled = this.settings.get('isSnapToGridEnabled');
+        const gridPx = getGridStepPx(cardWidth);
+
+        document.documentElement.style.setProperty('--grid-size', `${gridPx}px`);
+        document.documentElement.style.setProperty(
+            '--major-grid-size',
+            `${gridPx * 5}px`
+        );
+
+        if (this.container) {
+            this.container.classList.toggle('snap-grid-enabled', snapEnabled);
+            if (snapEnabled) {
+                this.container.style.backgroundSize = `${gridPx}px ${gridPx}px`;
+            } else {
+                this.container.style.backgroundSize = '';
+            }
+        }
+    }
+
+    /**
+     * Computes next open cascade position (in normalized card-width units) for double-clicking a card from hand.
+     */
+    computeNextHandCascadePoint(): Point {
+        const myPlayer = this.store.getMyPlayer();
+        const snapEnabled = this.settings.get('isSnapToGridEnabled');
+        const stepUnits = Math.max(0.25, GRID_STEP_UNITS);
+        const startUnits = 0.25;
+        const maxCols = 5;
+
+        let occupiedCascadeCount = 0;
+        if (myPlayer) {
+            const bfCards = myPlayer.zones.battlefield
+                .map((id) => myPlayer.cards[id])
+                .filter((c): c is CardState => Boolean(c && c.fromHandCascade));
+
+            for (let i = 0; i < bfCards.length; i++) {
+                const row = Math.floor(occupiedCascadeCount / maxCols);
+                const col = occupiedCascadeCount % maxCols;
+                const expected = snapPointUnits(
+                    {
+                        x: startUnits + col * stepUnits,
+                        y: startUnits + row * stepUnits,
+                    },
+                    snapEnabled
+                );
+                const card = bfCards[i];
+                if (
+                    Math.abs(card.x - expected.x) < 0.15 &&
+                    Math.abs(card.y - expected.y) < 0.15
+                ) {
+                    occupiedCascadeCount++;
+                }
+            }
+        }
+
+        const row = Math.floor(occupiedCascadeCount / maxCols);
+        const col = occupiedCascadeCount % maxCols;
+        return snapPointUnits(
+            {
+                x: startUnits + col * stepUnits,
+                y: startUnits + row * stepUnits,
+            },
+            snapEnabled
+        );
+    }
+
+    /**
+     * Converts a screen (clientX, clientY) point to normalized card-width coordinates on the active battlefield.
+     */
+    screenPointToBattlefieldUnits(clientX: number, clientY: number): Point {
+        const cardWidth = this.settings.get('currentCardWidth');
+        const cardHeight = cardHeightPx(cardWidth);
+        const activeZone = this.container?.querySelector(
+            '.play-zone'
+        ) as HTMLElement | null;
+        if (!activeZone) {
+            return { x: 0.25, y: 0.25 };
+        }
+        const rect = activeZone.getBoundingClientRect();
+        const rawPxX = clientX - rect.left - cardWidth / 2;
+        const rawPxY = clientY - rect.top - cardHeight / 2;
+
+        return snapPointUnits(
+            {
+                x: pxToUnits(rawPxX, cardWidth),
+                y: pxToUnits(rawPxY, cardWidth),
+            },
+            this.settings.get('isSnapToGridEnabled')
+        );
+    }
+
+    dropCardsOnBattlefield(
+        cardIds: CardId[],
+        clientX: number,
+        clientY: number
+    ): void {
+        if (!this.store.isViewingOwnZones()) return;
+        const base = this.screenPointToBattlefieldUnits(clientX, clientY);
+        const cascadeStep = GRID_STEP_UNITS;
+        const coords: Record<CardId, Point> = {};
+
+        cardIds.forEach((id, idx) => {
+            coords[id] = {
+                x: Number((base.x + idx * cascadeStep).toFixed(4)),
+                y: Number((base.y + idx * cascadeStep).toFixed(4)),
+            };
+        });
+
+        this.store.dispatch({
+            type: 'MOVE_CARDS',
+            cardIds,
+            toZone: 'battlefield',
+            coords,
+        });
+    }
+
+    render(): void {
+        const container = this.container;
+        const game = this.store.getGame();
+        const myId = this.store.getMyPlayerId();
+        const viewedId = this.store.getViewedPlayerId();
+        if (!container || !game || !myId || !viewedId) return;
+
+        const viewedPlayer = game.players[viewedId];
+        if (!viewedPlayer) return;
+
+        const cardWidth = this.settings.get('currentCardWidth');
+        const cardHeight = cardHeightPx(cardWidth);
+        const isOwn = viewedId === myId;
+        const mySelected = new Set(
+            game.players[myId]?.selectedCardIds ?? []
+        );
+
+        container.innerHTML = '';
+
+        // Battlefield owner watermark label
+        const labelEl = document.createElement('div');
+        labelEl.id = 'battlefield-label-overlay';
+        labelEl.className = 'battlefield-label-overlay';
+        labelEl.textContent = `${viewedPlayer.name}'s Battlefield`;
+        container.appendChild(labelEl);
+
+        // Active play zone surface
+        const zoneEl = document.createElement('div');
+        zoneEl.id = `play-zone-${viewedId}`;
+        zoneEl.className = 'play-zone relative';
+        zoneEl.setAttribute('data-room-name', game.roomName);
+
+        const cards = this.store.getZoneCards(viewedId, 'battlefield');
+
+        // Compute scrollable bounds from card positions
+        let maxPxX = 100;
+        let maxPxY = 100;
+        for (const c of cards) {
+            maxPxX = Math.max(maxPxX, unitsToPx(c.x, cardWidth) + cardWidth + 60);
+            maxPxY = Math.max(
+                maxPxY,
+                unitsToPx(c.y, cardWidth) + cardHeight + 60
+            );
+        }
+        zoneEl.style.width = `${maxPxX}px`;
+        zoneEl.style.height = `${maxPxY}px`;
+        zoneEl.style.minWidth = '100%';
+        zoneEl.style.minHeight = '100%';
+
+        // Render regular battlefield cards
+        for (const card of cards) {
+            const cardEl = this.cardRenderer.createCardElement(card, {
+                location: 'battlefield',
+                isInteractable: isOwn,
+                isSelected: mySelected.has(card.id),
+                onClick: (e, c) => this.onCardSelectionClick(e, c),
+                onDoubleClick: (_e, c) => {
+                    if (!isOwn) return;
+                    this.store.dispatch({
+                        type: 'TAP_CARDS',
+                        cardIds: [c.id],
+                        tapped: !c.tapped,
+                    });
+                },
+                onDragStart: (e, c) => {
+                    if (!e.dataTransfer) return;
+                    const selected = game.players[myId]?.selectedCardIds ?? [];
+                    const dragIds =
+                        selected.length > 1 && selected.includes(c.id)
+                            ? selected.filter(
+                                  (id) =>
+                                      game.players[myId]?.cards[id]?.zone ===
+                                      'battlefield'
+                              )
+                            : [c.id];
+                    const payload: DragPayload = {
+                        cardIds: dragIds.length > 0 ? dragIds : [c.id],
+                        sourceZone: 'battlefield',
+                    };
+                    e.dataTransfer.setData(DRAG_MIME, JSON.stringify(payload));
+                    e.dataTransfer.setData('text/plain', c.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                },
+                onCounterClick: (c, delta) => {
+                    this.store.dispatch({
+                        type: 'SET_COUNTERS',
+                        cardIds: [c.id],
+                        mode: 'delta',
+                        value: delta,
+                    });
+                },
+                onTouchDrop: (c, src, cx, cy) => {
+                    this.onTouchDropCard(c.id, src, cx, cy);
+                },
+            });
+
+            cardEl.style.position = 'absolute';
+            cardEl.style.left = `${unitsToPx(card.x, cardWidth)}px`;
+            cardEl.style.top = `${unitsToPx(card.y, cardWidth)}px`;
+            cardEl.style.transform = card.tapped ? 'rotate(90deg)' : 'rotate(0deg)';
+            cardEl.style.zIndex = '10';
+            zoneEl.appendChild(cardEl);
+        }
+
+        // Ghost Mode: show semi-transparent overlay of OUR battlefield when viewing an opponent
+        if (!isOwn && this.settings.get('isGhostModeEnabled')) {
+            const myCards = this.store.getZoneCards(myId, 'battlefield');
+            this.renderGhostOverlayCards(zoneEl, myCards, cardWidth, {
+                borderColor: '#48bb78',
+                glowColor: 'rgba(72, 187, 120, 0.3)',
+                opacity: '0.4',
+                badgeIcon: '👤',
+                badgeTitle: 'Your card (Ghost Mode)',
+                zIndex: '1',
+                mySelected,
+            });
+        }
+
+        // Reverse Ghost Mode: show active turn player's cards on OUR battlefield
+        if (
+            isOwn &&
+            this.settings.get('isReverseGhostModeEnabled') &&
+            game.turnOrderSet
+        ) {
+            const activeTurnId = game.turnOrder[game.currentTurnIndex];
+            if (
+                activeTurnId &&
+                activeTurnId !== myId &&
+                game.players[activeTurnId]
+            ) {
+                const activeCards = this.store.getZoneCards(
+                    activeTurnId,
+                    'battlefield'
+                );
+                this.renderGhostOverlayCards(zoneEl, activeCards, cardWidth, {
+                    borderColor: '#f59e0b',
+                    glowColor: 'rgba(245, 158, 11, 0.4)',
+                    opacity: '0.32',
+                    badgeIcon: '⚡',
+                    badgeTitle: `${game.players[activeTurnId].name}'s card (Reverse Ghost Mode)`,
+                    zIndex: '2',
+                    mySelected,
+                });
+            }
+        }
+
+        if (isOwn) {
+            this.attachDropAndMarqueeListeners(zoneEl);
+        }
+
+        container.appendChild(zoneEl);
+    }
+
+    private renderGhostOverlayCards(
+        zoneEl: HTMLElement,
+        ghostCards: CardState[],
+        cardWidth: number,
+        style: {
+            borderColor: string;
+            glowColor: string;
+            opacity: string;
+            badgeIcon: string;
+            badgeTitle: string;
+            zIndex: string;
+            mySelected: Set<string>;
+        }
+    ): void {
+        for (const card of ghostCards) {
+            const ghostEl = this.cardRenderer.createCardElement(card, {
+                location: 'battlefield',
+                isInteractable: false,
+                isGhost: true,
+                isSelected: style.mySelected.has(card.id),
+                onClick: (e, c) => this.onCardSelectionClick(e, c),
+            });
+
+            ghostEl.style.position = 'absolute';
+            ghostEl.style.left = `${unitsToPx(card.x, cardWidth)}px`;
+            ghostEl.style.top = `${unitsToPx(card.y, cardWidth)}px`;
+            ghostEl.style.transform = card.tapped
+                ? 'rotate(90deg)'
+                : 'rotate(0deg)';
+            ghostEl.style.opacity = style.opacity;
+            ghostEl.style.border = `2px dashed ${style.borderColor}`;
+            ghostEl.style.boxShadow = `0 0 8px ${style.glowColor}`;
+            ghostEl.style.zIndex = style.zIndex;
+
+            const indicator = document.createElement('div');
+            indicator.className =
+                'absolute -top-2 -right-2 w-4 h-4 rounded-full border-2 border-white text-[10px] text-white flex items-center justify-center font-bold pointer-events-none';
+            indicator.style.backgroundColor = style.borderColor;
+            indicator.textContent = style.badgeIcon;
+            indicator.title = style.badgeTitle;
+
+            ghostEl.appendChild(indicator);
+            zoneEl.appendChild(ghostEl);
+        }
+    }
+
+    private attachDropAndMarqueeListeners(zoneEl: HTMLElement): void {
+        zoneEl.addEventListener('dragover', (e) => {
+            if (!this.store.isViewingOwnZones()) return;
+            e.preventDefault();
+            zoneEl.classList.add('zone-active');
+        });
+        zoneEl.addEventListener('dragleave', () => {
+            zoneEl.classList.remove('zone-active');
+        });
+        zoneEl.addEventListener('drop', (e) => {
+            zoneEl.classList.remove('zone-active');
+            if (!this.store.isViewingOwnZones()) return;
+            e.preventDefault();
+            e.stopPropagation();
+
+            const raw = e.dataTransfer?.getData(DRAG_MIME);
+            if (raw) {
+                try {
+                    const payload = JSON.parse(raw) as DragPayload;
+                    if (payload.cardIds.length > 0) {
+                        this.dropCardsOnBattlefield(
+                            payload.cardIds,
+                            e.clientX,
+                            e.clientY
+                        );
+                    }
+                    return;
+                } catch {
+                    // Fallback below
+                }
+            }
+            const cardId = e.dataTransfer?.getData('text/plain');
+            if (cardId) {
+                this.dropCardsOnBattlefield([cardId], e.clientX, e.clientY);
+            }
+        });
+
+        // Mouse marquee start
+        zoneEl.addEventListener('mousedown', (e) => {
+            if (e.button !== 0 || e.target !== zoneEl) return;
+            this.beginMarquee(zoneEl, e.clientX, e.clientY);
+        });
+
+        // Touch long-press marquee start (400ms)
+        let longTapTimer: ReturnType<typeof setTimeout> | null = null;
+        zoneEl.addEventListener(
+            'touchstart',
+            (e) => {
+                if (e.touches.length !== 1 || e.target !== zoneEl) return;
+                const tx = e.touches[0].clientX;
+                const ty = e.touches[0].clientY;
+                longTapTimer = setTimeout(() => {
+                    this.beginMarquee(zoneEl, tx, ty);
+                }, 400);
+            },
+            { passive: true }
+        );
+        zoneEl.addEventListener(
+            'touchmove',
+            (e) => {
+                if (this.isMarqueeSelecting && e.touches.length === 1) {
+                    e.preventDefault();
+                    this.updateMarquee(
+                        e.touches[0].clientX,
+                        e.touches[0].clientY
+                    );
+                } else if (longTapTimer) {
+                    clearTimeout(longTapTimer);
+                    longTapTimer = null;
+                }
+            },
+            { passive: false }
+        );
+        zoneEl.addEventListener('touchend', () => {
+            if (longTapTimer) {
+                clearTimeout(longTapTimer);
+                longTapTimer = null;
+            }
+            this.finishMarquee();
+        });
+    }
+
+    private bindGlobalMarqueeHandlers(): void {
+        document.addEventListener('mousemove', (e) => {
+            if (!this.isMarqueeSelecting) return;
+            this.updateMarquee(e.clientX, e.clientY);
+        });
+
+        document.addEventListener('mouseup', () => {
+            if (!this.isMarqueeSelecting) return;
+            this.finishMarquee();
+        });
+    }
+
+    private beginMarquee(
+        zoneEl: HTMLElement,
+        clientX: number,
+        clientY: number
+    ): void {
+        this.isMarqueeSelecting = true;
+        this.marqueeStartX = clientX;
+        this.marqueeStartY = clientY;
+
+        this.store.dispatch({ type: 'SET_SELECTION', cardIds: [] });
+
+        const box = document.createElement('div');
+        box.className = 'selection-box';
+        box.style.position = 'fixed';
+        box.style.left = `${clientX}px`;
+        box.style.top = `${clientY}px`;
+        box.style.width = '0px';
+        box.style.height = '0px';
+        zoneEl.appendChild(box);
+        this.selectionBoxEl = box;
+    }
+
+    private updateMarquee(clientX: number, clientY: number): void {
+        if (!this.selectionBoxEl) return;
+        const left = Math.min(this.marqueeStartX, clientX);
+        const top = Math.min(this.marqueeStartY, clientY);
+        const width = Math.abs(this.marqueeStartX - clientX);
+        const height = Math.abs(this.marqueeStartY - clientY);
+
+        this.selectionBoxEl.style.left = `${left}px`;
+        this.selectionBoxEl.style.top = `${top}px`;
+        this.selectionBoxEl.style.width = `${width}px`;
+        this.selectionBoxEl.style.height = `${height}px`;
+
+        const selRect = this.selectionBoxEl.getBoundingClientRect();
+        const zoneEl = this.container?.querySelector('.play-zone');
+        if (!zoneEl) return;
+
+        const matchedIds: string[] = [];
+        zoneEl.querySelectorAll<HTMLElement>('.card').forEach((cardEl) => {
+            const cRect = cardEl.getBoundingClientRect();
+            const intersects =
+                selRect.left < cRect.right &&
+                selRect.right > cRect.left &&
+                selRect.top < cRect.bottom &&
+                selRect.bottom > cRect.top;
+            cardEl.classList.toggle('selected-card', intersects);
+            if (intersects && cardEl.dataset.id) {
+                matchedIds.push(cardEl.dataset.id);
+            }
+        });
+
+        const current = this.store.getMyPlayer()?.selectedCardIds ?? [];
+        if (current.join(',') !== matchedIds.join(',')) {
+            this.store.dispatch({
+                type: 'SET_SELECTION',
+                cardIds: matchedIds,
+            });
+        }
+    }
+
+    private finishMarquee(): void {
+        if (!this.isMarqueeSelecting) return;
+        this.isMarqueeSelecting = false;
+        if (this.selectionBoxEl) {
+            this.selectionBoxEl.remove();
+            this.selectionBoxEl = null;
+        }
+        if ((this.store.getMyPlayer()?.selectedCardIds.length ?? 0) > 0) {
+            this.justFinishedMarquee = true;
+            setTimeout(() => {
+                this.justFinishedMarquee = false;
+            }, 100);
+        }
+    }
+}

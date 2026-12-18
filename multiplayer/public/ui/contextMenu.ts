@@ -1,0 +1,479 @@
+import type { ClientStore } from '@client-core/clientStore';
+import type { RelatedCardInfo } from '@client-core/scryfallClient';
+import { ZONE_LABELS, type CardState, type Zone } from '@shared/types';
+import type { TokenSpawner } from './tokenSpawner';
+import type { ZonePileView } from './zonePileView';
+
+export class ContextMenuController {
+    private readonly store: ClientStore;
+    private readonly tokenSpawner: TokenSpawner;
+    private readonly showMessage: (msg: string) => void;
+
+    private activePopupEl: HTMLElement | null = null;
+    private readonly bottomBarMenuEl: HTMLElement | null;
+    private justOpenedAt = 0;
+
+    constructor(params: {
+        store: ClientStore;
+        tokenSpawner: TokenSpawner;
+        showMessage: (msg: string) => void;
+    }) {
+        this.store = params.store;
+        this.tokenSpawner = params.tokenSpawner;
+        this.showMessage = params.showMessage;
+        this.bottomBarMenuEl = document.getElementById(
+            'bottom-bar-context-menu'
+        );
+
+        this.bindGlobalContextListeners();
+    }
+
+    hideAll(): void {
+        if (this.activePopupEl) {
+            this.activePopupEl.remove();
+            this.activePopupEl = null;
+        }
+        this.bottomBarMenuEl?.classList.add('hidden');
+    }
+
+    openBottomBarMenuAt(clientX: number, clientY: number): void {
+        if (!this.bottomBarMenuEl) return;
+        this.hideAll();
+        this.justOpenedAt = Date.now();
+
+        this.bottomBarMenuEl.style.left = `${clientX}px`;
+        this.bottomBarMenuEl.style.top = `${clientY}px`;
+        this.bottomBarMenuEl.classList.remove('hidden');
+        this.clampToViewport(this.bottomBarMenuEl, clientX, clientY);
+    }
+
+    openZonePileMenu(
+        clientX: number,
+        clientY: number,
+        pile: ZonePileView
+    ): void {
+        const viewedId = this.store.getViewedPlayerId();
+        if (!viewedId) return;
+        const zone = pile.getZone();
+        const cards = this.store.getZoneCards(viewedId, zone);
+        if (cards.length === 0) return;
+
+        const isOwn = this.store.isViewingOwnZones();
+        this.hideAll();
+        this.justOpenedAt = Date.now();
+
+        const menu = document.createElement('div');
+        menu.className =
+            'card-zone-context-menu fixed z-50 bg-gray-800 border border-gray-600 rounded-md shadow-lg py-1';
+
+        if (!isOwn) {
+            const header = document.createElement('div');
+            header.className =
+                'px-4 py-2 border-b border-gray-600 text-gray-300 text-xs font-semibold';
+            header.textContent = `Viewing ${ZONE_LABELS[zone]} (View Only)`;
+            menu.appendChild(header);
+        }
+
+        if (isOwn && pile.canShuffle()) {
+            this.appendMenuItem(menu, `Shuffle ${ZONE_LABELS[zone]}`, () => {
+                pile.shuffleZone();
+            });
+        }
+
+        const viewLabel =
+            cards.length === 1
+                ? isOwn
+                    ? 'View this card'
+                    : `View ${ZONE_LABELS[zone]} card`
+                : isOwn
+                  ? `View all cards (${cards.length})`
+                  : `View all ${ZONE_LABELS[zone]} cards (${cards.length})`;
+
+        this.appendMenuItem(menu, viewLabel, () => {
+            pile.openBrowser();
+        });
+
+        if (isOwn && zone === 'library') {
+            this.appendMenuItem(menu, 'Draw multiple cards...', () => {
+                pile.promptDrawMultiple();
+            });
+        }
+
+        // Show Top Card toggle
+        const topBtn = document.createElement('button');
+        topBtn.className =
+            'w-full px-4 py-2 text-left text-sm text-white hover:bg-gray-700 transition-colors flex items-center justify-between gap-4';
+        const label = document.createElement('span');
+        label.textContent = 'Show Top Card';
+        const pill = document.createElement('span');
+        const on = pile.isShowingTopCard();
+        pill.className = `px-2 py-0.5 rounded-full text-xs font-semibold ${
+            on ? 'bg-green-600' : 'bg-red-600'
+        }`;
+        pill.textContent = on ? 'On' : 'Off';
+        topBtn.appendChild(label);
+        topBtn.appendChild(pill);
+        topBtn.addEventListener('click', () => {
+            pile.toggleShowTopCard();
+            this.hideAll();
+        });
+        menu.appendChild(topBtn);
+
+        document.body.appendChild(menu);
+        this.activePopupEl = menu;
+        this.clampToViewport(menu, clientX, clientY);
+    }
+
+    openCardMenu(
+        clientX: number,
+        clientY: number,
+        ownedCards: CardState[]
+    ): void {
+        if (ownedCards.length === 0 || !this.store.isViewingOwnZones()) return;
+        this.hideAll();
+        this.justOpenedAt = Date.now();
+
+        const cardIds = ownedCards.map((c) => c.id);
+        const menu = document.createElement('div');
+        menu.className =
+            'card-context-menu fixed z-50 bg-gray-800 border border-gray-600 rounded-md shadow-lg py-1 text-sm';
+
+        const header = document.createElement('div');
+        header.className =
+            'px-4 py-2 border-b border-gray-600 text-gray-300 text-xs font-semibold';
+        header.textContent = `${ownedCards.length} card${
+            ownedCards.length > 1 ? 's' : ''
+        } selected`;
+        menu.appendChild(header);
+
+        const moveTargets: Array<{
+            label: string;
+            zone: Zone;
+            position?: 'top' | 'bottom';
+        }> = [
+            { label: 'Send to Library (Top)', zone: 'library', position: 'top' },
+            {
+                label: 'Send to Library (Bottom)',
+                zone: 'library',
+                position: 'bottom',
+            },
+            { label: 'Send to Hand', zone: 'hand' },
+            { label: 'Send to Graveyard', zone: 'graveyard' },
+            { label: 'Send to Exile', zone: 'exile' },
+            { label: 'Send to Command Zone', zone: 'command' },
+        ];
+
+        for (const target of moveTargets) {
+            this.appendMenuItem(menu, target.label, () => {
+                this.store.dispatch({
+                    type: 'MOVE_CARDS',
+                    cardIds,
+                    toZone: target.zone,
+                    position: target.position,
+                });
+            });
+        }
+
+        this.appendSeparator(menu);
+
+        this.appendMenuItem(menu, 'Copy Card(s)', () => {
+            this.tokenSpawner.cloneOwnedCards(ownedCards);
+        });
+
+        const hasFlippable = ownedCards.some(
+            (c) => !c.isToken && this.store.scryfall.hasBackFace(c)
+        );
+        if (hasFlippable) {
+            this.appendMenuItem(menu, 'Flip Card(s)', () => {
+                const flippableIds = ownedCards
+                    .filter(
+                        (c) => !c.isToken && this.store.scryfall.hasBackFace(c)
+                    )
+                    .map((c) => c.id);
+                if (flippableIds.length > 0) {
+                    this.store.dispatch({
+                        type: 'FLIP_CARDS',
+                        cardIds: flippableIds,
+                    });
+                }
+            });
+        }
+
+        this.appendMenuItem(menu, 'Add Counter', () => {
+            this.store.dispatch({
+                type: 'SET_COUNTERS',
+                cardIds,
+                mode: 'delta',
+                value: 1,
+            });
+        });
+
+        this.appendMenuItem(menu, 'Set Counters...', () => {
+            this.promptSetCounters(ownedCards);
+        });
+
+        if (ownedCards.some((c) => c.counters !== 0)) {
+            this.appendMenuItem(menu, 'Remove Counter', () => {
+                this.store.dispatch({
+                    type: 'SET_COUNTERS',
+                    cardIds,
+                    mode: 'delta',
+                    value: -1,
+                });
+            });
+        }
+
+        // Related Scryfall tokens / meld parts
+        const related = this.collectRelatedParts(ownedCards);
+        if (related.length > 0) {
+            this.appendSeparator(menu);
+            const relHeader = document.createElement('div');
+            relHeader.className =
+                'px-4 py-1 text-gray-400 text-[11px] font-semibold uppercase';
+            relHeader.textContent = `Create Related Cards (${related.length})`;
+            menu.appendChild(relHeader);
+
+            const listParent =
+                related.length > 3 ? document.createElement('div') : menu;
+            if (related.length > 3) {
+                listParent.className =
+                    'max-h-32 overflow-y-auto border border-gray-600 rounded mx-2 mb-1';
+                menu.appendChild(listParent);
+            }
+
+            for (const part of related) {
+                let label = `Create "${part.name}"`;
+                if (part.type && part.type !== 'related') {
+                    const pretty = part.type
+                        .replace(/_/g, ' ')
+                        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                    label += ` (${pretty})`;
+                }
+                this.appendMenuItem(listParent, label, () => {
+                    void this.tokenSpawner.spawnRelatedToken(part);
+                });
+            }
+        }
+
+        document.body.appendChild(menu);
+        this.activePopupEl = menu;
+        this.clampToViewport(menu, clientX, clientY);
+    }
+
+    private promptSetCounters(cards: CardState[]): void {
+        const vals = cards.map((c) => c.counters ?? 0);
+        const min = Math.min(...vals);
+        const max = Math.max(...vals);
+        const rangeLabel =
+            min === max ? `Current: ${max}` : `Range: ${min} to ${max}`;
+        const raw = prompt(
+            `Set counters for ${cards.length} card${
+                cards.length > 1 ? 's' : ''
+            } (${rangeLabel}).\nNegative values allowed; 0 clears counters:`,
+            String(max)
+        );
+        if (raw === null) return;
+        const parsed = parseInt(raw, 10);
+        if (Number.isNaN(parsed)) {
+            this.showMessage('Please enter a valid integer.');
+            return;
+        }
+        this.store.dispatch({
+            type: 'SET_COUNTERS',
+            cardIds: cards.map((c) => c.id),
+            mode: 'set',
+            value: parsed,
+        });
+    }
+
+    private collectRelatedParts(cards: CardState[]): RelatedCardInfo[] {
+        const seen = new Set<string>();
+        const all: RelatedCardInfo[] = [];
+        for (const card of cards) {
+            const parts = this.store.scryfall.getRelatedParts(card);
+            for (const p of parts) {
+                if (!seen.has(p.scryfallId)) {
+                    seen.add(p.scryfallId);
+                    all.push(p);
+                }
+            }
+        }
+        return all;
+    }
+
+    private appendMenuItem(
+        parent: HTMLElement,
+        text: string,
+        onClick: () => void
+    ): void {
+        const btn = document.createElement('button');
+        btn.className =
+            'w-full px-4 py-2 text-left text-white hover:bg-gray-700 transition-colors text-sm';
+        btn.textContent = text;
+        btn.addEventListener('click', () => {
+            this.hideAll();
+            onClick();
+        });
+        parent.appendChild(btn);
+    }
+
+    private appendSeparator(parent: HTMLElement): void {
+        const sep = document.createElement('div');
+        sep.className = 'border-t border-gray-600 my-1';
+        parent.appendChild(sep);
+    }
+
+    private clampToViewport(
+        el: HTMLElement,
+        clientX: number,
+        clientY: number
+    ): void {
+        el.style.left = `${clientX}px`;
+        el.style.top = `${clientY}px`;
+        const rect = el.getBoundingClientRect();
+
+        let left = clientX;
+        let top = clientY;
+
+        if (rect.right > window.innerWidth - 8) {
+            left = Math.max(8, clientX - rect.width);
+        }
+        if (rect.bottom > window.innerHeight - 8) {
+            top = Math.max(8, clientY - rect.height);
+            if (rect.height > window.innerHeight - 16) {
+                el.style.maxHeight = `${window.innerHeight - 16}px`;
+                el.style.overflowY = 'auto';
+            }
+        }
+
+        el.style.left = `${left}px`;
+        el.style.top = `${top}px`;
+    }
+
+    private bindGlobalContextListeners(): void {
+        document.addEventListener('click', (e) => {
+            if (Date.now() - this.justOpenedAt < 80) return;
+            const target = e.target as HTMLElement | null;
+            if (
+                target?.closest('.card-context-menu') ||
+                target?.closest('.card-zone-context-menu') ||
+                target?.closest('#bottom-bar-context-menu')
+            ) {
+                return;
+            }
+            this.hideAll();
+        });
+
+        document.addEventListener('contextmenu', (e) => {
+            const target = e.target as HTMLElement | null;
+            if (!target) return;
+
+            // Allow standard browser context menu inside text inputs / textareas
+            if (
+                target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                target.isContentEditable
+            ) {
+                return;
+            }
+
+            e.preventDefault();
+            this.triggerAtElement(target, e.clientX, e.clientY);
+        });
+
+        // Two-finger tap support for touch devices
+        let twoFingerTimer: ReturnType<typeof setTimeout> | null = null;
+        document.addEventListener(
+            'touchstart',
+            (e) => {
+                if (e.touches.length !== 2) return;
+                if (twoFingerTimer) clearTimeout(twoFingerTimer);
+                const cx = Math.round(
+                    (e.touches[0].clientX + e.touches[1].clientX) / 2
+                );
+                const cy = Math.round(
+                    (e.touches[0].clientY + e.touches[1].clientY) / 2
+                );
+                twoFingerTimer = setTimeout(() => {
+                    const hit = document.elementFromPoint(
+                        cx,
+                        cy
+                    ) as HTMLElement | null;
+                    if (!hit) return;
+                    const pileEl = hit.closest(
+                        '#library, #graveyard-pile, #exile-pile, #command-pile'
+                    );
+                    if (pileEl) {
+                        pileEl.dispatchEvent(
+                            new MouseEvent('contextmenu', {
+                                bubbles: true,
+                                cancelable: true,
+                                clientX: cx,
+                                clientY: cy,
+                            })
+                        );
+                        return;
+                    }
+                    this.triggerAtElement(hit, cx, cy);
+                }, 120);
+            },
+            { passive: true }
+        );
+    }
+
+    private triggerAtElement(
+        target: HTMLElement,
+        clientX: number,
+        clientY: number
+    ): void {
+        const me = this.store.getMyPlayer();
+        if (!me) return;
+
+        const cardEl = target.closest('.card') as HTMLElement | null;
+        const inPlayOrHand = Boolean(
+            target.closest('.play-zone') || target.closest('#hand-zone')
+        );
+
+        if ((cardEl || inPlayOrHand) && this.store.isViewingOwnZones()) {
+            let selectedIds = [...me.selectedCardIds];
+
+            if (cardEl?.dataset.id) {
+                const cid = cardEl.dataset.id;
+                if (
+                    me.cards[cid] &&
+                    (selectedIds.length <= 1 || !selectedIds.includes(cid))
+                ) {
+                    if (!selectedIds.includes(cid)) {
+                        selectedIds = [cid];
+                        this.store.dispatch({
+                            type: 'SET_SELECTION',
+                            cardIds: selectedIds,
+                        });
+                    }
+                }
+            }
+
+            const ownedSelected = selectedIds
+                .map((id) => me.cards[id])
+                .filter(
+                    (c): c is CardState =>
+                        Boolean(c) &&
+                        (c.zone === 'battlefield' || c.zone === 'hand')
+                );
+
+            if (ownedSelected.length > 0) {
+                this.openCardMenu(clientX, clientY, ownedSelected);
+                return;
+            }
+        }
+
+        if (
+            target.closest('#bottom-bar') &&
+            !target.closest(
+                '#library, #graveyard-pile, #exile-pile, #command-pile, #hand-zone'
+            )
+        ) {
+            this.openBottomBarMenuAt(clientX, clientY);
+        }
+    }
+}

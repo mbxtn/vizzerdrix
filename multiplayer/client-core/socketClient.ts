@@ -1,0 +1,101 @@
+import { io, type Socket } from 'socket.io-client';
+import type {
+    ClientToServerEvents,
+    DispatchActionAck,
+    DispatchActionEnvelope,
+    JoinGameRequest,
+    JoinGameResponse,
+    RejoinGameRequest,
+    RejoinGameResponse,
+    SelectionBroadcast,
+    ServerToClientEvents,
+    StatusOr,
+} from '@shared/protocol';
+import type { GameState } from '@shared/types';
+
+export type TypedClientSocket = Socket<
+    ServerToClientEvents,
+    ClientToServerEvents
+>;
+
+export class SocketClient {
+    readonly socket: TypedClientSocket;
+
+    constructor(existingSocket?: TypedClientSocket, url?: string) {
+        this.socket = existingSocket ?? (url ? io(url) : io());
+    }
+
+    joinGame(req: JoinGameRequest): Promise<JoinGameResponse> {
+        return new Promise((resolve, reject) => {
+            this.socket.emit('joinGame', req, (res: StatusOr<JoinGameResponse>) => {
+                if (res.status === 'success') {
+                    resolve(res.value);
+                } else {
+                    reject(new Error(res.message));
+                }
+            });
+        });
+    }
+
+    rejoinGame(req: RejoinGameRequest): Promise<RejoinGameResponse> {
+        return new Promise((resolve, reject) => {
+            this.socket.emit(
+                'rejoinGame',
+                req,
+                (res: StatusOr<RejoinGameResponse>) => {
+                    if (res.status === 'success') {
+                        resolve(res.value);
+                    } else {
+                        reject(new Error(res.message));
+                    }
+                }
+            );
+        });
+    }
+
+    canRejoin(req: RejoinGameRequest): Promise<boolean> {
+        return new Promise((resolve) => {
+            this.socket.emit('canRejoin', req, resolve);
+        });
+    }
+
+    dispatchAction(
+        envelope: DispatchActionEnvelope
+    ): Promise<DispatchActionAck | void> {
+        return new Promise((resolve, reject) => {
+            this.socket.emit('dispatchAction', envelope, (res) => {
+                if (res.status === 'success') {
+                    resolve(res.value);
+                } else {
+                    reject(new Error(res.message));
+                }
+            });
+        });
+    }
+
+    leaveGame(): Promise<void> {
+        return new Promise((resolve) => {
+            this.socket.emit('leaveGame', () => resolve());
+        });
+    }
+
+    onStateUpdate(fn: (game: GameState) => void): () => void {
+        this.socket.on('stateUpdate', fn);
+        return () => this.socket.off('stateUpdate', fn);
+    }
+
+    onSelectionUpdate(fn: (payload: SelectionBroadcast) => void): () => void {
+        this.socket.on('selectionUpdate', fn);
+        return () => this.socket.off('selectionUpdate', fn);
+    }
+
+    onConnect(fn: () => void): () => void {
+        this.socket.on('connect', fn);
+        return () => this.socket.off('connect', fn);
+    }
+
+    onDisconnect(fn: (reason: string) => void): () => void {
+        this.socket.on('disconnect', fn);
+        return () => this.socket.off('disconnect', fn);
+    }
+}

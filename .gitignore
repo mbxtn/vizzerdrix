@@ -4,6 +4,7 @@
 /styles.css
 /multiplayer/node_modules/
 /multiplayer/dist/
+/multiplayer/.cache/
 .nvmrc
 node_modules/
 /platform-tools/

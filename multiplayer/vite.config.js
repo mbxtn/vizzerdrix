@@ -1,42 +1,50 @@
 import { defineConfig } from 'vite'
-import { resolve } from 'path'
+import { resolve, dirname } from 'path'
+import { fileURLToPath } from 'url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
-  root: 'public', // Set the root to the public directory
+  root: 'public',
+  resolve: {
+    alias: {
+      '@shared': resolve(__dirname, 'shared'),
+      '@client-core': resolve(__dirname, 'client-core')
+    }
+  },
   server: {
     port: 3000,
+    fs: {
+      allow: [__dirname]
+    },
     proxy: {
-      // Proxy Socket.IO requests to your Express server
       '/socket.io': {
         target: 'http://localhost:3001',
         ws: true,
+        changeOrigin: true
+      },
+      '/api': {
+        target: 'http://localhost:3001',
         changeOrigin: true
       }
     }
   },
   test: {
-    include: ['lib/**/*.test.ts', '../lib/**/*.test.ts'],
+    include: ['../tests/**/*.test.ts'],
   },
   build: {
-    outDir: '../dist', // Output built files to dist in the parent directory
+    outDir: '../dist',
     emptyOutDir: true,
     rollupOptions: {
-      // Ensure external dependencies are handled correctly
       external: [],
       output: {
-        // Better chunk splitting for production
         manualChunks: {
-          vendor: ['socket.io-client', 'on-change']
+          vendor: ['socket.io-client', 'pica']
         }
       }
     },
-    // Copy assets that are referenced in HTML/CSS
-    assetsInclude: ['**/*.png', '**/*.svg', '**/*.css'],
-    // Copy additional static assets
-    copyPublicDir: false // We'll handle this manually since we're in the public dir
+    copyPublicDir: false
   },
-  // Ensure relative paths work correctly in production
   base: './',
-  // Explicitly include assets that might be loaded dynamically
   assetsInclude: ['**/*.png', '**/*.svg', '**/*.jpg', '**/*.jpeg', '**/*.gif']
 })
