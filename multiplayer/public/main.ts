@@ -95,7 +95,17 @@ function bootstrapVizzerdrix(): void {
         }
 
         const me = store.getMyPlayer();
-        if (!me || !me.cards[card.id]) return;
+        if (!me) return;
+
+        // Do not select hidden opponent hand/library cards
+        const found = store.findCardGlobal(card.id);
+        if (
+            found &&
+            found.ownerId !== store.getMyPlayerId() &&
+            (found.card.zone === 'hand' || found.card.zone === 'library')
+        ) {
+            return;
+        }
 
         const isMultiModifier =
             'ctrlKey' in e && (e.ctrlKey || e.metaKey || e.shiftKey);

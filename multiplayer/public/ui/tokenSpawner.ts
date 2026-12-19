@@ -56,6 +56,32 @@ export class TokenSpawner {
     }
 
     /**
+     * Spawns temporary copies of arbitrary cards (e.g. opponent permanents/spells) onto our own battlefield.
+     */
+    copyCardsToMyBattlefield(sourceCards: CardState[]): void {
+        const myId = this.store.getMyPlayerId();
+        if (!myId || sourceCards.length === 0) return;
+
+        this.store.setViewedPlayerId(myId);
+        const snap = this.settings.get('isSnapToGridEnabled');
+        const base = snapPointUnits({ x: 0.75, y: 0.75 }, snap);
+
+        const specs: SpawnCardSpec[] = sourceCards.map((card, idx) => ({
+            id: makeClientTokenId(),
+            name: card.name,
+            displayName: card.displayName || card.name,
+            scryfallId: card.scryfallId,
+            tokenKind: 'copy',
+            x: Number((base.x + idx * GRID_STEP_UNITS).toFixed(4)),
+            y: Number((base.y + idx * GRID_STEP_UNITS).toFixed(4)),
+            flipped: card.flipped,
+        }));
+
+        this.store.dispatch({ type: 'SPAWN_CARDS', specs });
+        this.store.dispatch({ type: 'SET_SELECTION', cardIds: [] });
+    }
+
+    /**
      * Checks if we selected opponent cards (or if opponents currently have cards selected)
      * and spawns copies of them onto our own battlefield.
      */

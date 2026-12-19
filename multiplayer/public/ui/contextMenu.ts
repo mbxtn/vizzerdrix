@@ -394,6 +394,68 @@ export class ContextMenuController {
         this.clampToViewport(menu, clientX, clientY);
     }
 
+    openOpponentCardMenu(
+        clientX: number,
+        clientY: number,
+        opponentCards: CardState[]
+    ): void {
+        if (opponentCards.length === 0) return;
+        this.hideAll();
+        this.justOpenedAt = Date.now();
+
+        const menu = document.createElement('div');
+        menu.className =
+            'card-context-menu fixed z-50 bg-gray-800 border border-gray-600 rounded-md shadow-lg py-1 text-sm';
+
+        const header = document.createElement('div');
+        header.className =
+            'px-4 py-2 border-b border-gray-600 text-gray-300 text-xs font-semibold';
+        header.textContent =
+            opponentCards.length === 1
+                ? `${opponentCards[0].displayName || opponentCards[0].name} (Opponent)`
+                : `${opponentCards.length} opponent cards selected`;
+        menu.appendChild(header);
+
+        this.appendMenuItem(menu, 'Copy to Your Battlefield (X)', () => {
+            this.tokenSpawner.copyCardsToMyBattlefield(opponentCards);
+        });
+
+        const related = this.collectRelatedParts(opponentCards);
+        if (related.length > 0) {
+            this.appendSeparator(menu);
+            const relHeader = document.createElement('div');
+            relHeader.className =
+                'px-4 py-1 text-gray-400 text-[11px] font-semibold uppercase';
+            relHeader.textContent = `Create Related Cards (${related.length})`;
+            menu.appendChild(relHeader);
+
+            const listParent =
+                related.length > 3 ? document.createElement('div') : menu;
+            if (related.length > 3) {
+                listParent.className =
+                    'max-h-32 overflow-y-auto border border-gray-600 rounded mx-2 mb-1';
+                menu.appendChild(listParent);
+            }
+
+            for (const part of related) {
+                let label = `Create "${part.name}"`;
+                if (part.type && part.type !== 'related') {
+                    const pretty = part.type
+                        .replace(/_/g, ' ')
+                        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                    label += ` (${pretty})`;
+                }
+                this.appendMenuItem(listParent, label, () => {
+                    void this.tokenSpawner.spawnRelatedToken(part);
+                });
+            }
+        }
+
+        document.body.appendChild(menu);
+        this.activePopupEl = menu;
+        this.clampToViewport(menu, clientX, clientY);
+    }
+
     openHandRevealPicker(handCards: CardState[]): void {
         const realHandCards = handCards.filter(
             (c) => c.zone === 'hand' && !c.isToken
@@ -707,6 +769,11 @@ export class ContextMenuController {
                 this.openCardMenu(clientX, clientY, [stackCard]);
                 return;
             }
+            const foundStack = this.store.findCardGlobal(cardEl.dataset.id);
+            if (foundStack && foundStack.ownerId !== me.id) {
+                this.openOpponentCardMenu(clientX, clientY, [foundStack.card]);
+                return;
+            }
         }
 
         if ((cardEl || inPlayOrHand) && this.store.isViewingOwnZones()) {
@@ -738,6 +805,50 @@ export class ContextMenuController {
 
             if (ownedSelected.length > 0) {
                 this.openCardMenu(clientX, clientY, ownedSelected);
+                return;
+            }
+        }
+
+        // Right-clicking opponent card(s) on an opponent's battlefield (for copying / creating related tokens)
+        if (
+            (cardEl || target.closest('.play-zone')) &&
+            !this.store.isViewingOwnZones()
+        ) {
+            let selectedIds = [...me.selectedCardIds];
+            if (cardEl?.dataset.id) {
+                const cid = cardEl.dataset.id;
+                const found = this.store.findCardGlobal(cid);
+                if (
+                    found &&
+                    found.ownerId !== me.id &&
+                    (selectedIds.length <= 1 || !selectedIds.includes(cid))
+                ) {
+                    if (!selectedIds.includes(cid)) {
+                        selectedIds = [cid];
+                        this.store.dispatch({
+                            type: 'SET_SELECTION',
+                            cardIds: selectedIds,
+                        });
+                    }
+                }
+            }
+
+            const oppSelected = selectedIds
+                .map((id) => this.store.findCardGlobal(id))
+                .filter(
+                    (
+                        item
+                    ): item is { card: CardState; ownerId: string } =>
+                        Boolean(
+                            item &&
+                                item.ownerId !== me.id &&
+                                item.card.zone === 'battlefield'
+                        )
+                )
+                .map((item) => item.card);
+
+            if (oppSelected.length > 0) {
+                this.openOpponentCardMenu(clientX, clientY, oppSelected);
                 return;
             }
         }
