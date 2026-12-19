@@ -325,5 +325,29 @@ function tryMergeLogEntries(
         };
     }
 
+    if (
+        a.type === 'hand_reveal' &&
+        b.type === 'hand_reveal' &&
+        a.toPlayerName === b.toPlayerName &&
+        Boolean(a.publicCardNames) === Boolean(b.publicCardNames)
+    ) {
+        const mergedPublic =
+            a.publicCardNames && b.publicCardNames
+                ? [...a.publicCardNames, ...b.publicCardNames]
+                : undefined;
+        const meta: LogMeta = {
+            type: 'hand_reveal',
+            toPlayerName: a.toPlayerName,
+            count: a.count + b.count,
+            publicCardNames: mergedPublic,
+        };
+        return {
+            ...prev,
+            timestamp: next.timestamp,
+            meta,
+            text: describeLogMeta(meta, prev.playerName),
+        };
+    }
+
     return null;
 }

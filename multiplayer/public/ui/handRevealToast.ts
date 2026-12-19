@@ -58,6 +58,45 @@ export class HandRevealToastView {
     }
 
     private pushReveal(payload: HandRevealPayload, isSentByMe: boolean): void {
+        // Merge into an already-open notification from the same player with the same visibility scope (`to`)
+        const existing = this.items.find(
+            (i) =>
+                i.isSentByMe === isSentByMe &&
+                i.payload.fromPlayerId === payload.fromPlayerId &&
+                i.payload.to === payload.to
+        );
+
+        if (existing) {
+            const byId = new Map(
+                existing.payload.cards.map((c) => [c.id, c])
+            );
+            for (const incoming of payload.cards) {
+                byId.set(incoming.id, incoming);
+            }
+            existing.payload = {
+                ...existing.payload,
+                timestamp: payload.timestamp,
+                fromPlayerName: payload.fromPlayerName,
+                fromPlayerColor: payload.fromPlayerColor,
+                toPlayerName:
+                    payload.toPlayerName ?? existing.payload.toPlayerName,
+                cards: Array.from(byId.values()),
+            };
+
+            if (isSentByMe) {
+                if (existing.autoDismissTimer) {
+                    clearTimeout(existing.autoDismissTimer);
+                }
+                const targetId = existing.payload.id;
+                existing.autoDismissTimer = setTimeout(() => {
+                    this.dismissById(targetId);
+                }, 4500);
+            }
+
+            this.render();
+            return;
+        }
+
         const item: ActiveRevealItem = { payload, isSentByMe };
 
         // Sender confirmation pills auto-dismiss after 4.5s; received flashes stay until dismissed

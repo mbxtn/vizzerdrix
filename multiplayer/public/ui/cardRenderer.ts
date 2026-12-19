@@ -191,8 +191,10 @@ export class CardRenderer {
             cardEl.appendChild(counterEl);
         }
 
-        // Opponent selection badges
-        this.appendOpponentSelectionBadges(cardEl, card.id);
+        // Opponent selection badges (only on full battlefield cards, not inside Stack / Combat / Reveal panels)
+        if (options.location === 'battlefield' && !options.isGhost) {
+            this.appendOpponentSelectionBadges(cardEl, card.id);
+        }
 
         // Hover magnification + hovered card shortcut tracking
         const isMiniatureCard =

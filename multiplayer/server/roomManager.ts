@@ -458,7 +458,8 @@ export class RoomManager {
                             : undefined,
                 },
                 player: actor,
-            })
+            }),
+            5000
         );
         room.game = nextGame;
         this.emitState(roomName);
