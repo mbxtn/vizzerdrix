@@ -802,6 +802,10 @@ video {
   margin-left: auto;
 }
 
+.mr-0\.5 {
+  margin-right: 0.125rem;
+}
+
 .mr-2 {
   margin-right: 0.5rem;
 }
@@ -1044,6 +1048,10 @@ video {
 
 .max-w-\[17rem\] {
   max-width: 17rem;
+}
+
+.max-w-\[7\.5rem\] {
+  max-width: 7.5rem;
 }
 
 .max-w-\[8rem\] {
@@ -1366,6 +1374,10 @@ video {
   border-color: rgb(96 165 250 / 0.4);
 }
 
+.border-blue-400\/60 {
+  border-color: rgb(96 165 250 / 0.6);
+}
+
 .border-blue-600 {
   --tw-border-opacity: 1;
   border-color: rgb(37 99 235 / var(--tw-border-opacity, 1));
@@ -1468,6 +1480,10 @@ video {
   border-color: rgb(239 68 68 / 0.4);
 }
 
+.border-slate-400\/60 {
+  border-color: rgb(148 163 184 / 0.6);
+}
+
 .border-white {
   --tw-border-opacity: 1;
   border-color: rgb(255 255 255 / var(--tw-border-opacity, 1));
@@ -1511,6 +1527,10 @@ video {
   background-color: rgb(245 158 11 / 0.25);
 }
 
+.bg-amber-600\/25 {
+  background-color: rgb(217 119 6 / 0.25);
+}
+
 .bg-amber-600\/30 {
   background-color: rgb(217 119 6 / 0.3);
 }
@@ -1552,6 +1572,10 @@ video {
 
 .bg-blue-600\/25 {
   background-color: rgb(37 99 235 / 0.25);
+}
+
+.bg-blue-600\/30 {
+  background-color: rgb(37 99 235 / 0.3);
 }
 
 .bg-cyan-500\/20 {
@@ -1726,6 +1750,10 @@ video {
 
 .bg-red-950\/90 {
   background-color: rgb(69 10 10 / 0.9);
+}
+
+.bg-slate-600\/50 {
+  background-color: rgb(71 85 105 / 0.5);
 }
 
 .bg-transparent {
@@ -2081,6 +2109,11 @@ video {
   color: rgb(252 211 77 / var(--tw-text-opacity, 1));
 }
 
+.text-blue-100 {
+  --tw-text-opacity: 1;
+  color: rgb(219 234 254 / var(--tw-text-opacity, 1));
+}
+
 .text-blue-200 {
   --tw-text-opacity: 1;
   color: rgb(191 219 254 / var(--tw-text-opacity, 1));
@@ -2231,6 +2264,10 @@ video {
 
 .underline {
   text-decoration-line: underline;
+}
+
+.line-through {
+  text-decoration-line: line-through;
 }
 
 .underline-offset-2 {
@@ -2409,6 +2446,10 @@ video {
   background-color: rgb(251 191 36 / var(--tw-bg-opacity, 1));
 }
 
+.hover\:bg-amber-600\/40:hover {
+  background-color: rgb(217 119 6 / 0.4);
+}
+
 .hover\:bg-amber-600\/50:hover {
   background-color: rgb(217 119 6 / 0.5);
 }
@@ -2420,6 +2461,10 @@ video {
 .hover\:bg-blue-500:hover {
   --tw-bg-opacity: 1;
   background-color: rgb(59 130 246 / var(--tw-bg-opacity, 1));
+}
+
+.hover\:bg-blue-600\/45:hover {
+  background-color: rgb(37 99 235 / 0.45);
 }
 
 .hover\:bg-blue-700:hover {
@@ -2490,6 +2535,10 @@ video {
   background-color: rgb(185 28 28 / var(--tw-bg-opacity, 1));
 }
 
+.hover\:bg-slate-600\/70:hover {
+  background-color: rgb(71 85 105 / 0.7);
+}
+
 .hover\:bg-yellow-700:hover {
   --tw-bg-opacity: 1;
   background-color: rgb(161 98 7 / var(--tw-bg-opacity, 1));
@@ -2503,6 +2552,11 @@ video {
 .hover\:text-gray-200:hover {
   --tw-text-opacity: 1;
   color: rgb(229 231 235 / var(--tw-text-opacity, 1));
+}
+
+.hover\:text-gray-300:hover {
+  --tw-text-opacity: 1;
+  color: rgb(209 213 219 / var(--tw-text-opacity, 1));
 }
 
 .hover\:text-red-400:hover {

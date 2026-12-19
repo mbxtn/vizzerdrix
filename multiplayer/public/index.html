@@ -235,6 +235,15 @@
                     <h3 class="text-sm font-semibold text-white uppercase tracking-wide">Game Log &amp; Chat</h3>
                     <button id="close-game-log-btn" class="text-gray-400 hover:text-white text-xl font-bold w-7 h-7 flex items-center justify-center rounded hover:bg-gray-700" title="Collapse Log">&times;</button>
                 </div>
+                <div id="game-log-filters" class="px-3 py-2 border-b border-gray-700/80 bg-gray-900/50 flex flex-col gap-1.5 flex-shrink-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 mr-0.5">Show:</span>
+                        <button id="log-filter-chat-btn" type="button" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors" title="Toggle player chat messages">Chat</button>
+                        <button id="log-filter-actions-btn" type="button" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors" title="Toggle game actions &amp; turn updates">Actions</button>
+                        <button id="log-filter-taps-btn" type="button" class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors" title="Toggle card tap &amp; untap events">Taps</button>
+                    </div>
+                    <div id="game-log-player-filters" class="hidden flex flex-wrap items-center gap-1.5"></div>
+                </div>
                 <div id="game-log-entries" class="flex-1 overflow-y-auto p-3 flex flex-col gap-1"></div>
                 <form id="game-log-chat-form" class="p-2.5 border-t border-gray-700 flex gap-2 bg-gray-900/60 flex-shrink-0">
                     <input id="game-log-chat-input" type="text" maxlength="500" placeholder="Send a message..." class="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded bg-gray-700 border border-gray-600 text-gray-100 focus:outline-none focus:border-blue-500" />

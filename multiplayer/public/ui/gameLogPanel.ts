@@ -1,5 +1,5 @@
 import type { ClientStore } from '@client-core/clientStore';
-import type { LogEntry } from '@shared/types';
+import type { GameState, LogEntry, PlayerId } from '@shared/types';
 import type { SettingsManager } from './modals/settingsManager';
 
 export class GameLogPanel {
@@ -14,10 +14,16 @@ export class GameLogPanel {
     private readonly chatCountEl: HTMLElement | null;
     private readonly panelEl: HTMLElement | null;
     private readonly closeBtn: HTMLElement | null;
+    private readonly filterChatBtn: HTMLButtonElement | null;
+    private readonly filterActionsBtn: HTMLButtonElement | null;
+    private readonly filterTapsBtn: HTMLButtonElement | null;
+    private readonly playerFiltersEl: HTMLElement | null;
     private readonly entriesEl: HTMLElement | null;
     private readonly chatFormEl: HTMLFormElement | null;
     private readonly chatInputEl: HTMLInputElement | null;
 
+    private mutedPlayerIds = new Set<PlayerId>();
+    private lastPlayerChipsKey = '';
     private lastRoomName: string | null = null;
     private lastSeenEntryId: string | null = null;
     private lastRenderedHash = '';
@@ -37,6 +43,18 @@ export class GameLogPanel {
         this.chatCountEl = document.getElementById('game-log-chat-count');
         this.panelEl = document.getElementById('game-log-panel');
         this.closeBtn = document.getElementById('close-game-log-btn');
+        this.filterChatBtn = document.getElementById(
+            'log-filter-chat-btn'
+        ) as HTMLButtonElement | null;
+        this.filterActionsBtn = document.getElementById(
+            'log-filter-actions-btn'
+        ) as HTMLButtonElement | null;
+        this.filterTapsBtn = document.getElementById(
+            'log-filter-taps-btn'
+        ) as HTMLButtonElement | null;
+        this.playerFiltersEl = document.getElementById(
+            'game-log-player-filters'
+        );
         this.entriesEl = document.getElementById('game-log-entries');
         this.chatFormEl = document.getElementById(
             'game-log-chat-form'
@@ -46,6 +64,7 @@ export class GameLogPanel {
         ) as HTMLInputElement | null;
 
         this.bindEvents();
+        this.syncFilterChipStyles();
         this.syncOpenState();
     }
 
@@ -59,6 +78,30 @@ export class GameLogPanel {
         this.closeBtn?.addEventListener('click', () => {
             this.settings.set('isGameLogOpen', false);
             this.syncOpenState();
+        });
+
+        this.filterChatBtn?.addEventListener('click', () => {
+            this.settings.toggle('logShowChat');
+            this.syncFilterChipStyles();
+            this.render();
+        });
+
+        this.filterActionsBtn?.addEventListener('click', () => {
+            this.settings.toggle('logShowActions');
+            this.syncFilterChipStyles();
+            this.render();
+        });
+
+        this.filterTapsBtn?.addEventListener('click', () => {
+            // If Actions was turned off and the user clicks Taps on, re-enable Actions too so Taps can show
+            if (!this.settings.get('logShowActions')) {
+                this.settings.set('logShowActions', true);
+                this.settings.set('logShowTaps', true);
+            } else {
+                this.settings.toggle('logShowTaps');
+            }
+            this.syncFilterChipStyles();
+            this.render();
         });
 
         this.chatFormEl?.addEventListener('submit', (e) => {
@@ -124,9 +167,20 @@ export class GameLogPanel {
 
         if (this.lastRoomName !== game.roomName) {
             this.lastRoomName = game.roomName;
+            this.mutedPlayerIds.clear();
+            this.lastPlayerChipsKey = '';
             this.lastSeenEntryId = null;
             this.lastRenderedHash = '';
         }
+
+        // Prune any muted IDs for players who left
+        for (const pid of Array.from(this.mutedPlayerIds)) {
+            if (!game.players[pid]) {
+                this.mutedPlayerIds.delete(pid);
+            }
+        }
+
+        this.renderPlayerFilterChips(game);
 
         const log = game.log;
         const isOpen = this.settings.get('isGameLogOpen');
@@ -152,8 +206,15 @@ export class GameLogPanel {
             this.chatBadgeEl?.classList.add('hidden');
         }
 
+        const showChat = this.settings.get('logShowChat');
+        const showActions = this.settings.get('logShowActions');
+        const showTaps = this.settings.get('logShowTaps');
+
+        this.syncFilterChipStyles();
+
         const lastEntry = log[log.length - 1];
-        const hash = `${log.length}:${lastEntry?.id ?? ''}:${lastEntry?.text ?? ''}`;
+        const mutedKey = Array.from(this.mutedPlayerIds).sort().join(',');
+        const hash = `${log.length}:${lastEntry?.id ?? ''}:${lastEntry?.text ?? ''}:${showChat}:${showActions}:${showTaps}:${mutedKey}`;
         if (hash === this.lastRenderedHash) return;
         this.lastRenderedHash = hash;
 
@@ -167,11 +228,198 @@ export class GameLogPanel {
             return;
         }
 
-        for (const entry of log) {
+        const visibleEntries = log.filter((entry) =>
+            this.isEntryVisible(entry, showChat, showActions, showTaps)
+        );
+
+        if (visibleEntries.length === 0) {
+            const filteredEmpty = document.createElement('div');
+            filteredEmpty.className =
+                'text-xs text-gray-400 text-center py-6 italic';
+            filteredEmpty.textContent =
+                'No log entries match your active filters.';
+            entriesContainer.appendChild(filteredEmpty);
+            return;
+        }
+
+        for (const entry of visibleEntries) {
             entriesContainer.appendChild(this.renderEntry(entry));
         }
 
         this.scrollToBottom();
+    }
+
+    private isEntryVisible(
+        entry: LogEntry,
+        showChat: boolean,
+        showActions: boolean,
+        showTaps: boolean
+    ): boolean {
+        if (
+            entry.playerId &&
+            entry.meta.type !== 'turn_order' &&
+            this.mutedPlayerIds.has(entry.playerId)
+        ) {
+            return false;
+        }
+        if (entry.kind === 'chat') {
+            return showChat;
+        }
+        if (!showActions) {
+            return false;
+        }
+        if (entry.meta.type === 'tap_cards') {
+            return showTaps;
+        }
+        return true;
+    }
+
+    private renderPlayerFilterChips(game: GameState): void {
+        const container = this.playerFiltersEl;
+        if (!container) return;
+
+        const orderedIds: PlayerId[] = game.turnOrderSet
+            ? game.turnOrder.filter((id) => Boolean(game.players[id]))
+            : Object.values(game.players)
+                  .sort((a, b) => a.seatIndex - b.seatIndex)
+                  .map((p) => p.id);
+        for (const pid of Object.keys(game.players)) {
+            if (!orderedIds.includes(pid)) orderedIds.push(pid);
+        }
+
+        if (orderedIds.length <= 1) {
+            container.classList.add('hidden');
+            container.innerHTML = '';
+            this.lastPlayerChipsKey = '';
+            return;
+        }
+
+        const myId = this.store.getMyPlayerId();
+        const chipsKey =
+            orderedIds
+                .map(
+                    (id) =>
+                        `${id}:${game.players[id]?.name}:${game.players[id]?.color}:${this.mutedPlayerIds.has(id) ? '0' : '1'}`
+                )
+                .join('|') + `|me=${myId ?? ''}`;
+
+        if (chipsKey === this.lastPlayerChipsKey) return;
+        this.lastPlayerChipsKey = chipsKey;
+
+        container.classList.remove('hidden');
+        container.innerHTML = '';
+
+        const label = document.createElement('span');
+        label.className =
+            'text-[10px] font-semibold uppercase tracking-wider text-gray-500 mr-0.5';
+        label.textContent = 'From:';
+        container.appendChild(label);
+
+        if (this.mutedPlayerIds.size > 0) {
+            const allBtn = document.createElement('button');
+            allBtn.type = 'button';
+            allBtn.className =
+                'px-2 py-0.5 rounded-full text-[10px] font-semibold border border-gray-500 bg-gray-700 hover:bg-gray-600 text-gray-100 transition-colors';
+            allBtn.textContent = 'All';
+            allBtn.title = 'Show all players';
+            allBtn.addEventListener('click', () => {
+                this.mutedPlayerIds.clear();
+                this.lastPlayerChipsKey = '';
+                this.render();
+            });
+            container.appendChild(allBtn);
+        }
+
+        for (const pid of orderedIds) {
+            const p = game.players[pid];
+            if (!p) continue;
+
+            const isShown = !this.mutedPlayerIds.has(pid);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.title =
+                'Click to toggle player · Shift/Alt+Click to solo only this player';
+            btn.className =
+                'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors max-w-[7.5rem] ' +
+                (isShown
+                    ? 'bg-gray-800 border-gray-500 text-gray-100 hover:bg-gray-700'
+                    : 'bg-gray-800/60 border-gray-700 text-gray-500 line-through hover:text-gray-300');
+
+            if (isShown) {
+                btn.style.borderColor = p.color;
+            }
+
+            const dot = document.createElement('span');
+            dot.className = 'w-2 h-2 rounded-full flex-shrink-0';
+            dot.style.backgroundColor = p.color;
+            if (!isShown) dot.style.opacity = '0.35';
+            btn.appendChild(dot);
+
+            const nameEl = document.createElement('span');
+            nameEl.className = 'truncate';
+            nameEl.textContent = pid === myId ? 'You' : p.name;
+            btn.appendChild(nameEl);
+
+            btn.addEventListener('click', (e) => {
+                if (e.shiftKey || e.altKey) {
+                    // Solo this player (or restore everyone if already soloed)
+                    const others = orderedIds.filter((id) => id !== pid);
+                    const alreadySoloed =
+                        !this.mutedPlayerIds.has(pid) &&
+                        others.every((id) => this.mutedPlayerIds.has(id));
+                    this.mutedPlayerIds.clear();
+                    if (!alreadySoloed) {
+                        for (const id of others) {
+                            this.mutedPlayerIds.add(id);
+                        }
+                    }
+                } else if (this.mutedPlayerIds.has(pid)) {
+                    this.mutedPlayerIds.delete(pid);
+                } else {
+                    this.mutedPlayerIds.add(pid);
+                }
+                this.lastPlayerChipsKey = '';
+                this.render();
+            });
+
+            container.appendChild(btn);
+        }
+    }
+
+    private syncFilterChipStyles(): void {
+        const showChat = this.settings.get('logShowChat');
+        const showActions = this.settings.get('logShowActions');
+        const showTaps = this.settings.get('logShowTaps');
+        const tapsEffective = showActions && showTaps;
+
+        const baseClass =
+            'px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors ';
+        const mutedClass =
+            'bg-gray-800/70 border-gray-700 text-gray-500 line-through hover:text-gray-300 hover:border-gray-500';
+
+        if (this.filterChatBtn) {
+            this.filterChatBtn.className =
+                baseClass +
+                (showChat
+                    ? 'bg-blue-600/30 border-blue-400/60 text-blue-100 hover:bg-blue-600/45'
+                    : mutedClass);
+        }
+
+        if (this.filterActionsBtn) {
+            this.filterActionsBtn.className =
+                baseClass +
+                (showActions
+                    ? 'bg-slate-600/50 border-slate-400/60 text-gray-100 hover:bg-slate-600/70'
+                    : mutedClass);
+        }
+
+        if (this.filterTapsBtn) {
+            this.filterTapsBtn.className =
+                baseClass +
+                (tapsEffective
+                    ? 'bg-amber-600/25 border-amber-400/50 text-amber-100 hover:bg-amber-600/40'
+                    : mutedClass);
+        }
     }
 
     private syncSingleBadge(
@@ -208,10 +456,20 @@ export class GameLogPanel {
             }
         }
 
+        const showChat = this.settings.get('logShowChat');
+        const showActions = this.settings.get('logShowActions');
+        const showTaps = this.settings.get('logShowTaps');
+
         let actions = 0;
         let chats = 0;
         for (let i = startIdx; i < log.length; i++) {
-            if (log[i].kind === 'chat') {
+            const entry = log[i];
+            if (
+                !this.isEntryVisible(entry, showChat, showActions, showTaps)
+            ) {
+                continue;
+            }
+            if (entry.kind === 'chat') {
                 chats++;
             } else {
                 actions++;

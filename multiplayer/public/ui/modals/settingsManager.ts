@@ -15,6 +15,9 @@ export interface GameSettings {
     currentCardWidth: number;
     isSpacingSliderVisible: boolean;
     isGameLogOpen: boolean;
+    logShowChat: boolean;
+    logShowActions: boolean;
+    logShowTaps: boolean;
 }
 
 export type SettingsChangeListener = <K extends keyof GameSettings>(
@@ -57,6 +60,9 @@ export class SettingsManager {
             currentCardWidth: 80,
             isSpacingSliderVisible: true,
             isGameLogOpen: false,
+            logShowChat: true,
+            logShowActions: true,
+            logShowTaps: true,
         };
     }
 
