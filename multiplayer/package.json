@@ -13,7 +13,9 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "build:full": "npm run build-css && npm run typecheck && npm run build && npm run copy-assets",
-    "deploy": "npm run build:full && npm run start:prod"
+    "deploy": "npm run build:full && npm run start:prod",
+    "deploy:remote": "bash scripts/deploy-remote.sh",
+    "deploy:status": "bash scripts/deploy-remote.sh --status"
   },
   "dependencies": {
     "@scryfall/api-types": "^1.0.0-alpha.4",

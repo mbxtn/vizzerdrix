@@ -64,6 +64,8 @@ npm run start:prod
 | `npm run build:full` | Build CSS + typecheck + bundle frontend + copy assets |
 | `npm run start:prod` | Start production server serving `dist/` |
 | `npm run deploy` | Build everything and start production server |
+| `npm run deploy:remote` | Pull, rebuild, and restart `vizzerdrix.service` on the remote host |
+| `npm run deploy:status` | Check deployed commit and `vizzerdrix.service` status on the remote host |
 
 ## Project Architecture
 
@@ -81,3 +83,7 @@ multiplayer/
 ├── dist/                  # Production build output
 └── src/input.css          # Tailwind CSS entrypoint
 ```
+
+## Future Client Roadmap
+
+- **Android XR (Jetpack XR — SceneCore + Compose for XR):** See [docs/ANDROID_XR_ROADMAP.md](docs/ANDROID_XR_ROADMAP.md) for the spatial 4-sided "Lazy-Susan" table design, pull-to-enlarge + near-field anti-occlusion fade formulas, `:core` Kotlin store architecture, and phased implementation milestones.
